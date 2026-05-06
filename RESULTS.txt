@@ -1,0 +1,16 @@
+COUNT-HODLR + FA4 
+
+[timer] finished at 2026-05-06 10:07:46
+[timer] elapsed: 3m 47s 383ms  (227383 ms total)
+
+
+"avg_plddt": 67.058601,
+"gpde": 3.747376,
+"iptm": 0.844878,
+"ptm": 0.849474,
+
+
+Just base FA4:
+
+[timer] finished at 2026-05-06 10:12:36
+[timer] elapsed: 3m 33s 437ms  (213437 ms total)

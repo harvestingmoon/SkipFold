@@ -1,0 +1,13 @@
+{
+  "queries": {
+    "pcna_hexamer": {
+      "chains": [
+        {
+          "molecule_type": "protein",
+          "chain_ids": ["A", "B", "C", "D", "E", "F"],
+          "sequence": "MFEARLVQGSILKKVLEALKDLINEACWDISSSGVNLQSMDSSHVSLVQLTLRSEGFDTYRCDRNLAMGDNLTSRVNWKITKIDNVLYQLKEDHLNPALDMALDQIKDEARVLMEQMLNKNLKDSQDSQNPILYVNNTFYFKIISKGDNPIPNLINDLKIHAQNSGKRILQALENLPDTFQITQTNKRTLHQQFKKTQ"
+        }
+      ]
+    }
+  }
+}

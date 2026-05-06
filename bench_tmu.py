@@ -1,0 +1,88 @@
+"""
+Microbenchmark: V2 TMU exact (CuTe BMM) vs Count-HODLR at varying N.
+
+Usage:
+    python3 bench_tmu.py
+
+Sweeps N in [256, 512, 768, 1024, 1182, 1536, 2048] and prints timing for
+  - exact CuTe BMM  (use_count_hodlr=False)
+  - count-HODLR     (use_count_hodlr=True, min_tokens=0 so it always fires)
+
+Reported time = median of WARMUP+REPS GPU kernel time via cuda events.
+"""
+import sys, os
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "main_kernels"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import torch
+import time
+
+# ── model params matching OF3 defaults ──────────────────────────────────────
+C_Z       = 128    # pair embedding dim
+C_HIDDEN  = 128    # actual OF3 model hidden dim
+BATCH     = 1
+SKETCH_R  = 64     # r=64 < c_hidden=128 → actual speedup
+BLOCK_SZ  = 128    # HODLR diagonal block size
+WARMUP    = 3
+REPS      = 10
+DEVICE    = "cuda"
+
+Ns = [256, 384, 512, 640, 768, 896, 1024, 1182, 1536, 2048]
+
+def make_tmu(use_hodlr, min_tokens=0, outgoing=True):
+    from triangular_multiplicative_update_v2 import TriangularMultiplicativeUpdateV2
+    m = TriangularMultiplicativeUpdateV2(
+        c_z=C_Z,
+        c_hidden=C_HIDDEN,
+        outgoing=outgoing,
+        use_count_hodlr=use_hodlr,
+        count_hodlr_min_tokens=min_tokens,
+        sketch_rank=SKETCH_R,
+        count_hodlr_block_size=BLOCK_SZ,
+    ).to(DEVICE).to(torch.bfloat16)
+    m.eval()
+    return m
+
+def timed_run(fn, z, mask):
+    """Return median time in ms over REPS calls using CUDA events."""
+    # warmup
+    with torch.no_grad():
+        for _ in range(WARMUP):
+            _ = fn(z, mask)
+    torch.cuda.synchronize()
+
+    times = []
+    with torch.no_grad():
+        for _ in range(REPS):
+            start = torch.cuda.Event(enable_timing=True)
+            end   = torch.cuda.Event(enable_timing=True)
+            start.record()
+            _ = fn(z, mask)
+            end.record()
+            torch.cuda.synchronize()
+            times.append(start.elapsed_time(end))
+
+    times.sort()
+    return times[len(times)//2]  # median
+
+
+print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {'HODLR (ms)':>12}  {'speedup':>8}  {'HODLR backend'}")
+print("-" * 70)
+
+exact_tmu = make_tmu(use_hodlr=False)
+hodlr_tmu = make_tmu(use_hodlr=True,  min_tokens=0)  # always HODLR
+
+for N in Ns:
+    z    = torch.randn(BATCH, N, N, C_Z, device=DEVICE, dtype=torch.bfloat16)
+    mask = torch.ones(BATCH, N, N, device=DEVICE, dtype=torch.bfloat16)
+
+    t_exact = timed_run(exact_tmu, z, mask)
+    t_hodlr = timed_run(hodlr_tmu, z, mask)
+
+    speedup = t_exact / t_hodlr
+    backend = hodlr_tmu.last_combine_backend
+
+    print(f"{N:>6}  {t_exact:>16.2f}  {t_hodlr:>12.2f}  {speedup:>7.2f}x  {backend}")
+
+print()

@@ -1,0 +1,7 @@
+construction/
+test_suite/
+openfold_output/
+*.db
+*.log
+*.pkl
+*.pt

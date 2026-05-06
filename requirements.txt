@@ -1,0 +1,9 @@
+torch>=2.0.0              # PyTorch - main deep learning framework
+ml-collections>=0.1.1     # Configuration management (ConfigDict)
+flash-attn>=2.7.0         # FlashAttention with cute interface (requires CUDA, SM90+/H100)
+nvidia-cutlass>=3.9.0     # NVIDIA CUTLASS library for high-performance CUDA kernels
+cuda-python>=12.0.0       # CUDA Python bindings for low-level GPU operations
+triton>=2.0.0             # Triton compiler for GPU kernels (used in reference implementations)
+gemmi>=0.7.0              # Molecular structure library
+scipy>=1.13.0             # Scientific computing library
+biotite>=1.6.0            # Computational biology library
