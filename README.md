@@ -2,8 +2,16 @@
 
 ## TL;DR
 
-We accelerate AlphaFold 3's Pairformer by **2.0–2.8×** without retraining.  
-Short sequences (N < 512): exact dense `torch.bmm`. Long sequences (N ≥ 512): Count-HODLR — a hybrid that computes local residue interactions exactly and distant ones via a weight-first CountSketch.
+We accelerate the **Triangular Multiplicative Update (TMU)** inside AlphaFold 3's Pairformer by up to **1.58×** at N=2048, with no retraining.
+
+The Pairformer has two O(N³) bottlenecks per block: **triangle attention** and **TMU**. This repo attacks both independently:
+
+- **FA4** (Flash Attention 4): accelerates triangle attention via fused HBM-efficient kernels — gives **1.5–2.0× full-block speedup** at N=512–1024 and is the dominant win in end-to-end inference
+- **Count-HODLR**: accelerates TMU by sketching off-diagonal interactions via weight-first CountSketch — gives **1.0–1.58× TMU-only speedup** at N=512–2048 (at `c_hidden=128`, `r=64`)
+
+Combined (FA4 + Count-HODLR), the full Pairformer block reaches **2.0–2.8×** over the OF3 baseline at N=512–1024 when benchmarked at `c_hidden=256` (synthetic). At the model's actual `c_hidden=128`, the TMU speedup is **1.0–1.58×** and FA4 remains the primary driver.
+
+Short sequences (N < 512): exact dense `torch.bmm`. Long sequences (N ≥ 512): Count-HODLR activates. Both are drop-in — no retraining required.
 
 ---
 
