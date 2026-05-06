@@ -17,10 +17,11 @@ from pathlib import Path
 
 import torch
 
-# Setup paths — pairformer_cute lives in main_kernels/ now
+# Setup paths — pairformer_cute lives in main_kernels/ (one level up)
 SCRIPT_DIR = Path(__file__).parent
-sys.path.insert(0, str(SCRIPT_DIR / "main_kernels"))
-sys.path.insert(0, str(SCRIPT_DIR.parent))
+sys.path.insert(0, str(SCRIPT_DIR / ".." / "main_kernels"))  # main_kernels/
+sys.path.insert(0, str(SCRIPT_DIR / ".."))                   # openfoldkernels/
+sys.path.insert(0, str(SCRIPT_DIR / ".." / ".."))            # openfold-3/
 
 from pairformer_cute import PairformerBlockCute
 from augmented_biased_attention import AugmentedBiasedAttention

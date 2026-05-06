@@ -11,9 +11,10 @@ Sweeps N in [256, 512, 768, 1024, 1182, 1536, 2048] and prints timing for
 Reported time = median of WARMUP+REPS GPU kernel time via cuda events.
 """
 import sys, os
-sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "main_kernels"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))                          # tests/
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "main_kernels"))  # main_kernels/
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))       # openfoldkernels/
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..")) # openfold-3/
 
 import torch
 import time

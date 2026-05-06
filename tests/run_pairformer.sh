@@ -8,12 +8,13 @@ set -euo pipefail
 
 GREEN='\033[0;32m'; BLUE='\033[0;34m'; YELLOW='\033[1;33m'; NC='\033[0m'
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+KERNELS_DIR="$( cd "${SCRIPT_DIR}/.." && pwd )"
 cd "$SCRIPT_DIR"
 
 command -v nvidia-smi &>/dev/null && nvidia-smi -L &>/dev/null && echo -e "${GREEN}GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)${NC}"
 command -v conda &>/dev/null && source ~/miniconda3/bin/activate kernel 2>/dev/null && echo -e "${GREEN}Python: $(python3 --version)${NC}"
 
-export PYTHONPATH="${PYTHONPATH:-}:${SCRIPT_DIR}/main_kernels:${SCRIPT_DIR}/.."
+export PYTHONPATH="${PYTHONPATH:-}:${KERNELS_DIR}/main_kernels:${KERNELS_DIR}:${KERNELS_DIR}/.."
 
 SEQ_LENGTHS="${1:-256,384,512,640,768,896,1024,2048,4096}"
 BATCH="${2:-1}"

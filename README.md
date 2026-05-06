@@ -22,8 +22,11 @@ The TMU computes $Z_{ij} = \sum_k A_{ik} \cdot B_{jk}$ where $A = Z W_A^\top$, $
 ## Results (H100, bf16, batch=1)
 
 FastBMM: our exact dense TMU (fused projections + `torch.bmm`, identical math to baseline).  
+
+
 Count-HODLR: weight-first CountSketch on off-diagonal blocks + exact dense on diagonal blocks.
 
+### Pairformer Results
 | N | Baseline | FastBMM | FastBMM+FA4 | Count-HODLR | Count-HODLR+FA4 |
 |---|---------|---------|-------------|-------------|----------------:|
 | 256 | 4.53ms | 4.50ms (1.01x) | 3.00ms (1.51x) | 4.80ms (0.94x) | 3.31ms (1.37x) |
@@ -34,12 +37,20 @@ Count-HODLR: weight-first CountSketch on off-diagonal blocks + exact dense on di
 | 896 | 114.54ms | 115.64ms (0.99x) | 57.92ms (1.98x) | 100.25ms (1.14x) | **42.81ms (2.68x)** |
 | 1024 | 164.27ms | 165.91ms (0.99x) | 80.92ms (2.03x) | 142.38ms (1.15x) | **57.83ms (2.84x)** |
 
-- **FastBMM** matches baseline at all N; with FA4 gives 1.5-2.0x
-- **Count-HODLR** breaks even at N~384, then accelerates monotonically
-- **Count-HODLR + FA4**: 2.0x at N=512, **2.8x at N=1024**
-- N>=2048 OOM on H100 (80GB) -- Count-HODLR sub-cubic scaling critical here
-- All variants: pure `torch.bmm` (cuBLAS), zero custom CUDA kernels required
+### TMU Results (C_hidden=128, r=64, H100, bf16, batch=1)
 
+| N | Exact-BMM (ms) | HODLR (ms) | Speedup |
+|--:|---------------:|-----------:|--------:|
+| 256 | 0.57 | 0.75 | 0.77x |
+| 384 | 1.26 | 1.41 | 0.90x |
+| 512 | 2.39 | 2.39 | 1.00x |
+| 640 | 4.92 | 3.94 | 1.25x |
+| 768 | 8.15 | 5.95 | 1.37x |
+| 896 | 11.60 | 8.18 | 1.42x |
+| 1024 | 15.77 | 10.57 | 1.49x |
+| 1182 | 22.37 | 14.77 | 1.51x |
+| 1536 | 35.76 | 23.43 | 1.53x |
+| 2048 | 65.67 | 41.43 | **1.58x** |
 ---
 
 ## Quick Start
