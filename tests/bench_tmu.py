@@ -23,7 +23,7 @@ import time
 C_Z       = 128    # pair embedding dim
 C_HIDDEN  = 128    # actual OF3 model hidden dim
 BATCH     = 1
-SKETCH_R  = 64     # r=64 < c_hidden=128 → actual speedup
+SKETCH_R  = 32    # r=64 < c_hidden=128 → actual speedup
 BLOCK_SZ  = 128    # HODLR diagonal block size
 WARMUP    = 3
 REPS      = 10
