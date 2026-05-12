@@ -185,8 +185,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=t
     
     # Count-HODLR variants
     if c_hidden >= 128:
-        sketch_rank = min(128, c_hidden // 2)
+        sketch_rank = 32  # r=32 < c_hidden=128 → 2× TMU speedup (real model config)
         hodlr_block = 128
+        hodlr_min_tokens = 0  # force HODLR always for benchmark
         
         # Count-HODLR (no FA4)
         print(f"\n[5/7] + Count-HODLR (no FA4, sketch={sketch_rank}, block={hodlr_block})...")
@@ -200,6 +201,7 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=t
             use_count_hodlr_triangle_multiplication=True,
             triangle_sketch_rank=sketch_rank,
             triangle_count_hodlr_block_size=hodlr_block,
+            triangle_count_hodlr_min_tokens=hodlr_min_tokens,
         ).to(device).eval()
         ch_no_fa4_result = benchmark_module(ch_no_fa4, z, pair_mask)
         speedup = baseline_result["mean_ms"] / ch_no_fa4_result["mean_ms"]
@@ -220,6 +222,7 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=t
             use_count_hodlr_triangle_multiplication=True,
             triangle_sketch_rank=sketch_rank,
             triangle_count_hodlr_block_size=hodlr_block,
+            triangle_count_hodlr_min_tokens=hodlr_min_tokens,
         ).to(device).eval()
         ch_result = benchmark_module(ch_model, z, pair_mask)
         speedup = baseline_result["mean_ms"] / ch_result["mean_ms"]

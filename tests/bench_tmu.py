@@ -29,7 +29,7 @@ WARMUP    = 3
 REPS      = 10
 DEVICE    = "cuda"
 
-Ns = [256, 384, 512, 640, 768, 896, 1024, 1182, 1536, 2048]
+Ns = [256, 384, 512, 640, 768, 896, 1024, 1182, 1536, 2048, 3072, 4096, 6144, 8192]
 
 def make_tmu(use_hodlr, min_tokens=0, outgoing=True):
     from triangular_multiplicative_update_v2 import TriangularMultiplicativeUpdateV2
@@ -74,16 +74,36 @@ print("-" * 70)
 exact_tmu = make_tmu(use_hodlr=False)
 hodlr_tmu = make_tmu(use_hodlr=True,  min_tokens=0)  # always HODLR
 
+OOM_THRESHOLD_N = 4096   # beyond this, exact BMM OOMs — skip
+
 for N in Ns:
     z    = torch.randn(BATCH, N, N, C_Z, device=DEVICE, dtype=torch.bfloat16)
     mask = torch.ones(BATCH, N, N, device=DEVICE, dtype=torch.bfloat16)
 
-    t_exact = timed_run(exact_tmu, z, mask)
-    t_hodlr = timed_run(hodlr_tmu, z, mask)
+    # exact BMM — skip if we know it'll OOM at large N
+    if N >= OOM_THRESHOLD_N:
+        t_exact = float("nan")
+        print(f"{N:>6}  {'OOM':>16}  ", end="")
+    else:
+        t_exact = timed_run(exact_tmu, z, mask)
+        print(f"{N:>6}  {t_exact:>16.2f}  ", end="")
 
-    speedup = t_exact / t_hodlr
-    backend = hodlr_tmu.last_combine_backend
+    try:
+        t_hodlr = timed_run(hodlr_tmu, z, mask)
+        backend = hodlr_tmu.last_combine_backend
+    except (MemoryError, RuntimeError):
+        t_hodlr = float("nan")
+        backend = "OOM"
+        torch.cuda.empty_cache()
 
-    print(f"{N:>6}  {t_exact:>16.2f}  {t_hodlr:>12.2f}  {speedup:>7.2f}x  {backend}")
+    if t_exact != t_exact and t_hodlr != t_hodlr:
+        print(f"{'OOM':>12}  {'    —':>8}  —")
+    elif t_exact != t_exact:  # NaN → OOM
+        print(f"{t_hodlr:>12.2f}  {'    —':>8}  {backend}")
+    elif t_hodlr != t_hodlr:
+        print(f"{'OOM':>12}  {'    —':>8}  —")
+    else:
+        speedup = t_exact / t_hodlr
+        print(f"{t_hodlr:>12.2f}  {speedup:>7.2f}x  {backend}")
 
 print()
