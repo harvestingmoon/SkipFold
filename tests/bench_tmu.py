@@ -46,14 +46,16 @@ def make_tmu(use_hodlr, min_tokens=0, outgoing=True):
     return m
 
 def timed_run(fn, z, mask):
-    """Return median time in ms over REPS calls using CUDA events."""
+    """Return (median_time_ms, peak_memory_MB) over REPS calls using CUDA events."""
     # warmup
     with torch.no_grad():
         for _ in range(WARMUP):
             _ = fn(z, mask)
     torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
 
     times = []
+    peak_mem = 0
     with torch.no_grad():
         for _ in range(REPS):
             start = torch.cuda.Event(enable_timing=True)
@@ -65,11 +67,12 @@ def timed_run(fn, z, mask):
             times.append(start.elapsed_time(end))
 
     times.sort()
-    return times[len(times)//2]  # median
+    peak_mem = torch.cuda.max_memory_allocated() / (1024 * 1024)  # MB
+    return times[len(times)//2], peak_mem  # (median, peak_MB)
 
 
-print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {'HODLR (ms)':>12}  {'speedup':>8}  {'HODLR backend'}")
-print("-" * 70)
+print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {'HODLR (ms)':>12}  {'speedup':>8}  {'mem_exact':>10}  {'mem_hodlr':>10}  {'backend'}")
+print("-" * 90)
 
 exact_tmu = make_tmu(use_hodlr=False)
 hodlr_tmu = make_tmu(use_hodlr=True,  min_tokens=0)  # always HODLR
@@ -79,31 +82,37 @@ OOM_THRESHOLD_N = 4096   # beyond this, exact BMM OOMs — skip
 for N in Ns:
     z    = torch.randn(BATCH, N, N, C_Z, device=DEVICE, dtype=torch.bfloat16)
     mask = torch.ones(BATCH, N, N, device=DEVICE, dtype=torch.bfloat16)
+    mem_exact = float("nan"); mem_hodlr = float("nan")
 
     # exact BMM — skip if we know it'll OOM at large N
     if N >= OOM_THRESHOLD_N:
         t_exact = float("nan")
         print(f"{N:>6}  {'OOM':>16}  ", end="")
     else:
-        t_exact = timed_run(exact_tmu, z, mask)
+        t_exact, mem_exact = timed_run(exact_tmu, z, mask)
         print(f"{N:>6}  {t_exact:>16.2f}  ", end="")
 
     try:
-        t_hodlr = timed_run(hodlr_tmu, z, mask)
+        t_hodlr, mem_hodlr = timed_run(hodlr_tmu, z, mask)
         backend = hodlr_tmu.last_combine_backend
     except (MemoryError, RuntimeError):
         t_hodlr = float("nan")
         backend = "OOM"
         torch.cuda.empty_cache()
 
+    # format memory column (MB or "—")
+    def _mb(v):
+        if v != v: return "       —"
+        return f"{v:>7.0f}"
+
     if t_exact != t_exact and t_hodlr != t_hodlr:
-        print(f"{'OOM':>12}  {'    —':>8}  —")
-    elif t_exact != t_exact:  # NaN → OOM
-        print(f"{t_hodlr:>12.2f}  {'    —':>8}  {backend}")
+        print(f"{'OOM':>12}  {'    —':>7}  {_mb(mem_exact)}  {_mb(mem_hodlr)}  —")
+    elif t_exact != t_exact:  # NaN → OOM, HODLR survived
+        print(f"{t_hodlr:>12.2f}  {'    —':>7}  {'    —':>10}  {_mb(mem_hodlr)}  {backend}")
     elif t_hodlr != t_hodlr:
-        print(f"{'OOM':>12}  {'    —':>8}  —")
+        print(f"{'OOM':>12}  {'    —':>7}  {_mb(mem_exact)}  {'    —':>10}  —")
     else:
         speedup = t_exact / t_hodlr
-        print(f"{t_hodlr:>12.2f}  {speedup:>7.2f}x  {backend}")
+        print(f"{t_hodlr:>12.2f}  {speedup:>7.2f}x  {_mb(mem_exact)}  {_mb(mem_hodlr)}  {backend}")
 
 print()

@@ -109,15 +109,12 @@ class _PairBlockCuteAdapter(PairformerBlockCute):
 
 
 def upgrade_tmu(root: nn.Module) -> None:
-    """Phase 2: swap standard TMU → V2 (HODLR) on every PairBlock in `root`.
+    """Phase 2: swap standard TMU → V2 on every PairBlock in `root`.
 
-    Must be called AFTER the checkpoint is fully loaded so that standard TMU
-    weights are in memory. load_from_original() copies and fuses them into V2.
-    Blocks where c_hidden < sketch_rank are silently skipped (template stack).
+    Always upgrades to V2 TMU (for consistency between exact/HODLR runs).
+    Passes use_count_hodlr to V2 so the exact fallback path is available.
+    Blocks where c_hidden < _SKETCH_RANK are silently skipped (template stack).
     """
-    if not _USE_COUNT_HODLR:
-        return
-
     swapped = 0
     skipped = 0
     for name, module in root.named_modules():
@@ -138,7 +135,7 @@ def upgrade_tmu(root: nn.Module) -> None:
                 c_z=c_z,
                 c_hidden=c_hidden,
                 linear_init_params=lin_init.pair_block_init.fused_tri_mul,
-                use_count_hodlr=True,
+                use_count_hodlr=_USE_COUNT_HODLR,
                 sketch_rank=_SKETCH_RANK,
                 sketch_seed=42 + seed_offset,
                 count_hodlr_block_size=_HODLR_BLOCK,
@@ -148,8 +145,9 @@ def upgrade_tmu(root: nn.Module) -> None:
             setattr(module, attr, new)
             swapped += 1
 
+    mode = "V2+HODLR" if _USE_COUNT_HODLR else "V2 (exact BMM)"
     print(
-        f"[openfoldkernels] TMU upgrade: {swapped} blocks → V2+HODLR, "
+        f"[openfoldkernels] TMU upgrade: {swapped} blocks → {mode}, "
         f"{skipped} skipped (c_hidden < sketch_rank={_SKETCH_RANK})"
     )
 
@@ -195,11 +193,12 @@ def apply(
     _bs.PairBlock = _PairBlockCuteAdapter
     _evo.PairBlock = _PairBlockCuteAdapter
 
-    if use_count_hodlr:
-        _patch_inference_runner()
+    # Always patch the inference runner so V2 TMU is used for both exact and HODLR.
+    # The use_count_hodlr flag inside V2 controls whether HODLR activates.
+    _patch_inference_runner()
 
+    mode = "V2+HODLR" if use_count_hodlr else "V2 (exact BMM)"
     print(
         f"[openfoldkernels] PairBlock → FA4 attention patched. "
-        f"HODLR TMU upgrade queued post-load: {use_count_hodlr} "
-        f"(activates when N_tokens >= {hodlr_min_tokens})"
+        f"TMU → {mode} (activates HODLR when N_tokens >= {hodlr_min_tokens})"
     )

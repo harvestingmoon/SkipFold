@@ -5,3 +5,8 @@ openfold_output/
 *.log
 *.pkl
 *.pt
+eval_agent.md
+eval_accuracy.sh
+openfold_output_exact/
+openfold_output_hodlr/
+

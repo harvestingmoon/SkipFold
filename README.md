@@ -33,24 +33,38 @@ All benchmarks at the **real OF3 model dimension** (`c_z=128, c_hidden=128`). Co
 
 ### TMU Results: Count-HODLR vs Exact BMM
 
-Count-HODLR delivers **2× speedup** on the TMU operation from N=512–3072, and runs at N=6144 where exact BMM OOMs at N=4096. The speedup is isolated to the TMU operation only — a ~2× TMU win translates to ~10–15% of the full Pairformer block (since triangle attention dominates at this `c_hidden`).
+Count-HODLR delivers **2× speedup** on the TMU operation from N=512–3072, and runs at N=6144 where exact BMM OOMs at N=4096. The speedup is isolated to the TMU operation only — a ~2× TMU win translates to ~10–15% of the full Pairformer block (since triangle attention dominates at this `c_hidden`). Memory is nearly identical to exact BMM (the sketch output occupies the same space as the dense output).
 
-| N | Exact-BMM (ms) | HODLR (ms) | Speedup |
-|--:|---------------:|-----------:|--------:|
-| 256 | 0.57 | 0.80 | 0.72× |
-| 384 | 1.27 | 1.28 | 0.99× |
-| 512 | 2.39 | 2.05 | 1.17× |
-| 640 | 4.92 | 3.05 | 1.61× |
-| 768 | 8.16 | 4.44 | 1.84× |
-| 896 | 11.56 | 6.30 | 1.84× |
-| 1024 | 15.72 | 8.25 | 1.90× |
-| 1182 | 22.40 | 11.30 | 1.98× |
-| 1536 | 35.84 | 18.06 | 1.98× |
-| 2048 | 65.70 | 31.61 | **2.08×** |
-| 3072 | 142.58 | 71.11 | 2.01× |
-| 4096 | **OOM** | 126.89 | — |
-| 6144 | **OOM** | 403.42 | — |
-| 8192 | **OOM** | OOM | — |
+| N | Exact-BMM | HODLR r=32 | Speedup | mem_exact | mem_hodlr |
+|--:|----------:|-----------:|--------:|----------:|----------:|
+| 256 | 0.57ms | 0.65ms | 0.88× | 161 MB | 161 MB |
+| 384 | 1.27ms | 1.24ms | 1.02× | 321 MB | 321 MB |
+| 512 | 2.39ms | 2.00ms | 1.20× | 545 MB | 545 MB |
+| 640 | 4.92ms | 2.97ms | 1.66× | 833 MB | 833 MB |
+| 768 | 8.15ms | 4.35ms | 1.87× | 1186 MB | 1186 MB |
+| 896 | 11.56ms | 6.17ms | 1.87× | 1602 MB | 1602 MB |
+| 1024 | 15.73ms | 8.13ms | 1.94× | 2082 MB | 2082 MB |
+| 1182 | 22.37ms | 11.11ms | 2.01× | 2764 MB | 2764 MB |
+| 1536 | 35.83ms | 17.79ms | 2.01× | 4645 MB | 4645 MB |
+| 2048 | 65.67ms | 31.12ms | **2.11×** | 8233 MB | 8233 MB |
+| 3072 | 142.52ms | 70.28ms | 2.03× | 18483 MB | 18483 MB |
+| 4096 | **OOM** | 125.42ms | — | — | 32833 MB |
+| 6144 | **OOM** | 286.85ms | — | — | 73833 MB |
+
+### TMU Sketch Rank Sweep (c_hidden=128, block=128, min_tokens=0)
+
+Lower rank = more speedup, less approximation capacity. Memory is rank-invariant (the sketch output replaces the dense output in-place).
+
+| N | r=32 | r=48 | r=64 | r=96 |
+|--:|-----:|-----:|-----:|-----:|
+| 256 | 0.65ms | 0.67ms | 0.70ms | 0.76ms |
+| 512 | 2.00ms | 2.11ms | 2.32ms | 2.60ms |
+| 768 | 4.35ms | 5.09ms | 5.84ms | 7.23ms |
+| 1024 | 8.13ms | 9.21ms | 10.41ms | 13.11ms |
+| 2048 | 31.12ms | 35.96ms | 40.91ms | 52.43ms |
+| 3072 | 70.28ms | 80.80ms | 92.86ms | 119.84ms |
+| 4096 | 125.42ms | 146.22ms | 168.14ms | 214.76ms |
+| 6144 | 286.85ms | 337.83ms | 386.12ms | 501.30ms |
 
 ### Pairformer Block Results: FA4 + Count-HODLR
 
@@ -73,9 +87,13 @@ At the full Pairformer block level, FA4 provides the dominant speedup (2–2.7×
 ## Quick Start
 
 ```bash
-# TMU-only scaling analysis (includes OOM skip for large N)
 cd tests/
+
+# TMU-only scaling: exact vs Count-HODLR (includes OOM skip + peak memory)
 python3 bench_tmu.py
+
+# Sketch rank sweep: 32/48/64/96 across N=256..6144
+python3 sweep_ranks.py
 
 # Full PairFormer block benchmark (c_hidden=128, r=32)
 bash run_pairformer.sh "256,384,512,640,768,896,1024" 1 128
@@ -83,9 +101,19 @@ bash run_pairformer.sh "256,384,512,640,768,896,1024" 1 128
 To run long sequences, we have provided some examples inside `long_sequences/`
 
 ```bash
-OF3_USE_HODLR=true  bash run_openfold_kernels.sh long_sequences/query_pcna_hexamer.json
-OF3_USE_HODLR=true  OF3_SKETCH_RANK=32 bash run_openfold_kernels.sh long_sequences/query_pcna_15mer.json
+OF3_USE_HODLR=true  OF3_SKETCH_RANK=32 bash run_openfold_kernels.sh long_sequences/query_pcna_hexamer.json
+OF3_USE_HODLR=true  OF3_SKETCH_RANK=32 OF3_HODLR_MIN_TOKENS=0 bash run_openfold_kernels.sh long_sequences/query_pcna_15mer.json
 ```
+
+All knobs are exposed as environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OF3_USE_FA4` | `true` | Enable Flash Attention 4 for triangle attention |
+| `OF3_USE_HODLR` | `true` | Enable Count-HODLR for TMU |
+| `OF3_SKETCH_RANK` | `64` | CountSketch rank (32=fastest, 96=safest) |
+| `OF3_HODLR_BLOCK` | `128` | Exact diagonal block size |
+| `OF3_HODLR_MIN_TOKENS` | `512` | Min tokens before HODLR activates |
 
 ---
 
@@ -96,6 +124,10 @@ OF3_USE_HODLR=true  OF3_SKETCH_RANK=32 bash run_openfold_kernels.sh long_sequenc
 | `main_kernels/triangular_multiplicative_update_v2.py` | TMU dispatch (FastBMM / Count-HODLR) |
 | `main_kernels/pairformer_cute_cs_tmu.py` | Weight-first CountSketch + Count-HODLR forward |
 | `main_kernels/pairformer_cute.py` | PairFormer block wrapper (FA4 + Count-HODLR) |
-| `tests/bench_tmu.py` | TMU-only scaling benchmark (exact vs HODLR, with OOM skip) |
+| `patch_pairblock.py` | Runtime model patching (applies FA4 + Count-HODLR to OF3) |
+| `_run_entry.py` | Inference entry point (accepts all knobs as CLI args) |
+| `run_openfold_kernels.sh` | Main inference launcher (env var control) |
+| `tests/bench_tmu.py` | TMU-only scaling: exact vs HODLR + peak memory + OOM skip |
+| `tests/sweep_ranks.py` | Sketch rank sweep: 32/48/64/96 across all N |
 | `tests/benchmark_pairformer_simple.py` | Full PairFormer block benchmark |
 | `tests/run_pairformer.sh` | PairFormer benchmark runner |

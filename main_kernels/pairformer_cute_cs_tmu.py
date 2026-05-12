@@ -186,8 +186,10 @@ def count_hodlr_tmu_forward(
     )  # [batch, N, N, sketch_rank]
     
     # === Phase 2: Exact diagonal blocks (use pre-projected a, b) ===
+    # Do NOT allocate full N×N×c_hidden. Instead return per-block tensors.
+    # At N=6144 the dense allocation would be ~9.6 GB vs ~200 MB for blocks.
     G = (N + block_size - 1) // block_size
-    x_exact_diag = torch.zeros(batch, N, N, c_hidden, device=device, dtype=dtype)
+    diag_blocks = []
     
     for g in range(G):
         s = g * block_size
@@ -196,14 +198,14 @@ def count_hodlr_tmu_forward(
         b_blk = b[:, s:e, s:e, :]  # [batch, b, b, c_hidden]
         
         if outgoing:
-            x_exact_diag[:, s:e, s:e, :] = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
+            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
         else:
-            x_exact_diag[:, s:e, s:e, :] = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+            blk = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+        diag_blocks.append((s, e, blk))
     
-    # Return both — caller handles projection + splice, reshape to original batch dims
     return (
         z_sketched.reshape(orig_shape[:-1] + (sketch_rank,)),
-        x_exact_diag.reshape(orig_shape[:-1] + (c_hidden,)),
+        diag_blocks,
     )
 
 
@@ -286,8 +288,10 @@ def count_hodlr_tmu_forward(
     )  # [batch, N, N, sketch_rank]
     
     # === Phase 2: Exact diagonal blocks (use pre-projected a, b) ===
+    # Do NOT allocate full N×N×c_hidden. Instead return per-block tensors.
+    # At N=6144 the dense allocation would be ~9.6 GB vs ~200 MB for blocks.
     G = (N + block_size - 1) // block_size
-    x_exact_diag = torch.zeros(batch, N, N, c_hidden, device=device, dtype=dtype)
+    diag_blocks = []
     
     for g in range(G):
         s = g * block_size
@@ -296,14 +300,14 @@ def count_hodlr_tmu_forward(
         b_blk = b[:, s:e, s:e, :]  # [batch, b, b, c_hidden]
         
         if outgoing:
-            x_exact_diag[:, s:e, s:e, :] = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
+            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
         else:
-            x_exact_diag[:, s:e, s:e, :] = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+            blk = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+        diag_blocks.append((s, e, blk))
     
-    # Return both — caller handles projection + splice, reshape to original batch dims
     return (
         z_sketched.reshape(orig_shape[:-1] + (sketch_rank,)),
-        x_exact_diag.reshape(orig_shape[:-1] + (c_hidden,)),
+        diag_blocks,
     )
 
 
@@ -362,7 +366,7 @@ class CountHODLR_TriangleMultiplication(nn.Module):
         Returns:
             result: [batch, N, N, c_z]
         """
-        z_sketched, x_exact_diag = count_hodlr_tmu_forward(
+        z_sketched, diag_blocks = count_hodlr_tmu_forward(
             z, w_a, w_b, self.hash_map, self.sign_map,
             self.sketch_rank, self.block_size, self.outgoing
         )
@@ -371,17 +375,11 @@ class CountHODLR_TriangleMultiplication(nn.Module):
         x_sketch = self.layer_norm_sketch(z_sketched)
         x_sketch = self.linear_sketch(x_sketch)
         
-        # Project exact diagonal
-        x_exact = self.layer_norm_exact(x_exact_diag)
-        x_exact = self.linear_exact(x_exact)
-        
-        # Phase 3: Splice — overwrite sketch with exact for diagonal blocks
-        N = z.shape[1]
-        G = (N + self.block_size - 1) // self.block_size
-        for g in range(G):
-            s = g * self.block_size
-            e = min(s + self.block_size, N)
-            x_sketch[:, s:e, s:e, :] = x_exact[:, s:e, s:e, :]
+        # Project exact diagonal blocks and splice
+        for s, e, blk in diag_blocks:
+            blk = self.layer_norm_exact(blk)
+            blk = self.linear_exact(blk)
+            x_sketch[:, s:e, s:e, :] = blk
         
         return x_sketch
 

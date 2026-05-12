@@ -27,9 +27,11 @@ if __name__ == "__main__":
     use_hodlr    = sys.argv[5].lower() == "true"
     msa_server   = sys.argv[6].lower() == "true"
     sketch_rank  = int(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7].isdigit() else 64
+    hodlr_block  = int(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8].isdigit() else 128
+    hodlr_min_nt = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9].isdigit() else 512
 
     runner_yaml = None
-    for i, arg in enumerate(sys.argv[8:], start=8):
+    for i, arg in enumerate(sys.argv[10:], start=10):
         if arg == "--runner-yaml" and i + 1 < len(sys.argv):
             runner_yaml = sys.argv[i + 1]
             break
@@ -40,6 +42,8 @@ if __name__ == "__main__":
         use_fa4=use_fa4,
         use_count_hodlr=use_hodlr,
         sketch_rank=sketch_rank,
+        hodlr_block=hodlr_block,
+        hodlr_min_tokens=hodlr_min_nt,
     )
 
     # ── now it is safe to import openfold3 ───────────────────────────────────
@@ -65,7 +69,7 @@ if __name__ == "__main__":
 
         print(f"[profiler] torch profiler active → trace: {profile_dir}")
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=[ProfilerActivity.CUDA],
             record_shapes=False,
             with_stack=False,
         ) as prof:

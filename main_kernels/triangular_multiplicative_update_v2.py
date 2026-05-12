@@ -197,8 +197,10 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 
 			# Output normalization and projection for sketched dimensions
 			self.layer_norm_out = LayerNorm(self.sketch_rank)
+			self.layer_norm_out_exact = LayerNorm(self.c_hidden)  # fallback when N < min_tokens
 		else:
 			self.layer_norm_out = LayerNorm(self.c_hidden)
+			self.layer_norm_out_exact = None
 
 		# Count-HODLR: separate output path for exact diagonal blocks (c_hidden → c_z)
 		if self.use_count_hodlr:
@@ -215,10 +217,13 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 
 		# Output projection and gating.
 		if self.use_count_hodlr:
-			# Project from sketch_rank back to c_z
+			# Project from sketch_rank back to c_z (HODLR path)
 			self.linear_z = Linear(self.sketch_rank, self.c_z, **linear_init_params.linear_z)
+			# Exact fallback path (N < min_tokens): project from c_hidden → c_z
+			self.linear_z_exact = Linear(self.c_hidden, self.c_z, **linear_init_params.linear_z)
 		else:
 			self.linear_z = Linear(self.c_hidden, self.c_z, **linear_init_params.linear_z)
+			self.linear_z_exact = None
 		
 		self.linear_g = Linear(self.c_z, self.c_z, **linear_init_params.linear_g)
 
@@ -249,6 +254,22 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			self.linear_z.weight.copy_(ref.linear_z.weight)
 			if self.linear_z.bias is not None and ref.linear_z.bias is not None:
 				self.linear_z.bias.copy_(ref.linear_z.bias)
+		else:
+			# HODLR active: sketch layer_norm_out + linear_z are randomly init'd.
+			# But layer_norm_out_exact + linear_z_exact match the checkpoint's c_hidden size.
+			self.layer_norm_out_exact.weight.copy_(ref.layer_norm_out.weight)
+			self.layer_norm_out_exact.bias.copy_(ref.layer_norm_out.bias)
+			self.linear_z_exact.weight.copy_(ref.linear_z.weight)
+			if self.linear_z_exact.bias is not None and ref.linear_z.bias is not None:
+				self.linear_z_exact.bias.copy_(ref.linear_z.bias)
+
+			# The HODLR diagonal-block projection layers also operate at c_hidden→c_z
+			# and CAN be loaded from the checkpoint.
+			self.count_hodlr_layer_norm_diag.weight.copy_(ref.layer_norm_out.weight)
+			self.count_hodlr_layer_norm_diag.bias.copy_(ref.layer_norm_out.bias)
+			self.count_hodlr_linear_z_diag.weight.copy_(ref.linear_z.weight)
+			if self.count_hodlr_linear_z_diag.bias is not None and ref.linear_z.bias is not None:
+				self.count_hodlr_linear_z_diag.bias.copy_(ref.linear_z.bias)
 
 		self.linear_g.weight.copy_(ref.linear_g.weight)
 		if self.linear_g.bias is not None and ref.linear_g.bias is not None:
@@ -300,17 +321,18 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		*batch_dims, n1, n2, c = a.shape
 		assert n1 == n2, "Pair grid must be square on the last 2 dims"
 		n = n1
+		ndim = len(batch_dims)
 
 		if self.outgoing:
 			# [*, C, i, k] and [*, C, k, j]
-			a_perm = a.permute(*range(len(batch_dims)), 3, 1, 2).contiguous()
-			b_perm = b.permute(*range(len(batch_dims)), 3, 2, 1).contiguous()
+			a_perm = a.permute(*range(ndim), ndim+2, ndim, ndim+1).contiguous()
+			b_perm = b.permute(*range(ndim), ndim+2, ndim+1, ndim).contiguous()
 		else:
 			# [*, C, k, i] and [*, C, j, k]
-			a_perm = a.permute(*range(len(batch_dims)), 3, 2, 1).contiguous()
-			b_perm = b.permute(*range(len(batch_dims)), 3, 1, 2).contiguous()
+			a_perm = a.permute(*range(ndim), ndim+2, ndim+1, ndim).contiguous()
+			b_perm = b.permute(*range(ndim), ndim+2, ndim, ndim+1).contiguous()
 
-		batch = math.prod(batch_dims) if len(batch_dims) > 0 else 1
+		batch = math.prod(batch_dims) if ndim > 0 else 1
 		a_bmm = a_perm.reshape(batch * c, n, n)
 		b_bmm = b_perm.reshape(batch * c, n, n)
 		return a_bmm, b_bmm, batch_dims, n, c
@@ -318,8 +340,9 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 	def _combine_projections_bmm(self, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
 		a_bmm, b_bmm, batch_dims, n, c = self._prepare_bmm_operands(a, b)
 		x = torch.bmm(a_bmm, b_bmm)
+		ndim = len(batch_dims)
 		x = x.reshape(*batch_dims, c, n, n)
-		x = x.permute(*range(len(batch_dims)), 2, 3, 1).contiguous()
+		x = x.permute(*range(ndim), ndim+1, ndim+2, ndim).contiguous()
 		return x
 
 	def _can_use_cutedsl_bmm(self, a: torch.Tensor, b: torch.Tensor) -> bool:
@@ -505,7 +528,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			w_b = weight_ab[self.c_hidden:, :]
 
 			import pairformer_cute_cs_tmu as _ch
-			z_sketched, x_exact_diag = _ch.count_hodlr_tmu_forward(
+			z_sketched, diag_blocks = _ch.count_hodlr_tmu_forward(
 				z_norm, a, b, w_a, w_b,
 				self.hash_map, self.sign_map,
 				self.sketch_rank,
@@ -517,13 +540,8 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			x_sketch = self.layer_norm_out(z_sketched)
 			x_sketch = self.linear_z(x_sketch)
 
-			# Phase 3: Project exact diagonal blocks ONLY (avoid LayerNorm/Linear on 94% zeros)
-			N = N_seq
-			G = (N + self.count_hodlr_block_size - 1) // self.count_hodlr_block_size
-			for g in range(G):
-				s = g * self.count_hodlr_block_size
-				e = min(s + self.count_hodlr_block_size, N)
-				blk = x_exact_diag[..., s:e, s:e, :]          # [batch, b, b, c_hidden]
+			# Phase 3: Project exact diagonal blocks and splice (no dense allocation)
+			for s, e, blk in diag_blocks:
 				blk = self.count_hodlr_layer_norm_diag(blk)    # LN on dense block only
 				blk = self.count_hodlr_linear_z_diag(blk)      # Linear on dense block only
 				x_sketch[..., s:e, s:e, :] = blk               # Splice
@@ -557,8 +575,13 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			a, b = torch.chunk(ab, 2, dim=-1)
 			x = self._combine_projections_einsum(a, b)
 
-		x = self.layer_norm_out(x)
-		x = self.linear_z(x)
+		if self.use_count_hodlr:
+			# Fallthrough: N < min_tokens → use exact-sized LayerNorm/Linear
+			x = self.layer_norm_out_exact(x)
+			x = self.linear_z_exact(x)
+		else:
+			x = self.layer_norm_out(x)
+			x = self.linear_z(x)
 
 		g = self.sigmoid(self.linear_g(z_norm))
 		x = x * g
