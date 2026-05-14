@@ -1,46 +1,52 @@
-cmd:
-OF3_USE_FA4=false OF3_USE_HODLR=false bash run_openfold_kernels.sh long_sequences/query_pcna_hexamer.json
+run_pairfomer.sh
+================================================================================
+N          FA4        FastBMM    +FA4       CH         CH+FA4    
+--------------------------------------------------------------------------------
+256           1.67x     1.01x     1.68x     0.91x     1.38x
+384           2.01x     1.01x     2.03x     0.98x     1.91x
+512           2.21x     1.00x     2.22x     1.02x     2.30x
+640           2.28x     1.00x     2.28x     1.10x     2.86x
+768           2.42x     1.00x     2.40x     1.13x     3.39x
+896           2.55x     1.00x     2.52x     1.14x     3.69x
+1024          2.67x     1.00x     2.63x     1.13x     3.84x
+2048          230ms       OOM     236ms       OOM     162ms
 
-Baseline:
+bench_tmu.py (m=200)
+     N    exact-BMM (ms)   Nyström(M=200) (ms)   speedup   mem_exact  mem_approx  backend
+---------------------------------------------------------------------------------------------------------
+   256              0.58          0.79     0.73x      161      169  nystrom-m200
+   384              1.27          1.44     0.88x      321      333  nystrom-m200
+   512              2.40          2.28     1.05x      545      561  nystrom-m200
+   640              4.91          3.32     1.48x      833      853  nystrom-m200
+   768              8.15          4.50     1.81x     1186     1210  nystrom-m200
+   896             11.60          5.92     1.96x     1602     1630  nystrom-m200
+  1024             15.75          8.00     1.97x     2083     2115  nystrom-m200
+  1182             22.41         10.63     2.11x     2764     2800  nystrom-m200
+  1536             35.71         17.29     2.06x     4645     4693  nystrom-m200
+  2048             65.64         31.99     2.05x     8232     8296  nystrom-m200
+  3072            142.39         61.69     2.31x    18482    18578  nystrom-m200
+  4096               OOM        106.71        —           —    32960  nystrom-m200
 
 
-COUNT-HODLR + FA4 
+CASP16
+====================================================================================================
+  CASP16 ABLATION RESULTS
+====================================================================================================
 
-[timer] finished at 2026-05-06 10:07:46
-[timer] elapsed: 3m 47s 383ms  (227383 ms total)
+  Configurations:
+    [1] Baseline (exact TMU, no FA4)
+    [2] Nyström M=200 (no FA4)
+    [3] FA4-only
+    [4] Nyström M=200 + FA4
 
-
-"avg_plddt": 67.058601,
-"gpde": 3.747376,
-"iptm": 0.844878,
-"ptm": 0.849474,
-
-
-Just base FA4:
-
-[timer] finished at 2026-05-06 10:12:36
-[timer] elapsed: 3m 33s 437ms  (213437 ms total)
-
-
-2955 tokens
-e
-  warnings.warn(
-Predicting DataLoader 0: 100%|██████████| 1/1 [26:06<00:00,  0.00it/s]
-==================================================
-    PREDICTION SUMMARY (COMPLETE)    
-==================================================
-Total Queries Processed: 1
-  - Successful Queries:  1
-  - Failed Queries:      0
-==================================================
-
-Predicting DataLoader 0: 100%|██████████| 1/1 [26:06<00:00,  0.00it/s]
-Cleaning up MSA directories...
-
-[timer] finished at 2026-05-06 18:27:24
-[timer] elapsed: 28m 24s 107ms  (1704107 ms total)
-Done. Results written to: /home/ubuntu/openfold-3/openfoldkernels/openfold_output
-
-[timer] finished at 2026-05-06 22:02:31
-[timer] elapsed: 28m 46s 767ms  (1726767 ms total)
-Done. Results written to: /home/ubuntu/openfold-3/openfoldkernels/openfold_output
+  Target               Len     pLDDT      RMSD     pLDDT      RMSD     pLDDT      RMSD     pLDDT      RMSD
+  ------------------------  --------  --------  --------  --------  --------  --------  --------  --------
+  T1228v1              545     69.14       ref     69.18     0.002     69.14     0.002     68.59     0.002
+  T1228v2              545     68.87       ref     68.78     0.002     69.44     0.002     69.46     0.002
+  T0271s6              587     64.76       ref     64.39     0.002     64.33     0.003     64.04     0.004
+  ------------------------  --------  --------  --------  --------  --------  --------  --------  --------
+  AVERAGE                      67.59       ref     67.45     0.002     67.64     0.002     67.36     0.003
+====================================================================================================
+  RMSD = Cα RMSD (Å) vs Baseline (lower = closer to exact computation)
+  pLDDT = mean per-residue pLDDT 0–100 (higher = more confident)
+====================================================================================================

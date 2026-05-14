@@ -61,6 +61,9 @@ class PairformerBlockCute(nn.Module):
         triangle_sketch_seed: int = 42,
         triangle_count_hodlr_block_size: int = 128,
         triangle_count_hodlr_min_tokens: int = 512,
+        # Nyström parameters (spatial index sampling)
+        use_nystrom_triangle_multiplication: bool = False,
+        triangle_nystrom_samples: int = 128,
     ):
         super().__init__()
 
@@ -78,6 +81,8 @@ class PairformerBlockCute(nn.Module):
                 sketch_seed=triangle_sketch_seed,
                 count_hodlr_block_size=triangle_count_hodlr_block_size,
                 count_hodlr_min_tokens=triangle_count_hodlr_min_tokens,
+                use_nystrom=use_nystrom_triangle_multiplication,
+                nystrom_samples=triangle_nystrom_samples,
             )
             self.tri_mul_in = TriangularMultiplicationIncomingV2(
                 c_z,
@@ -86,9 +91,11 @@ class PairformerBlockCute(nn.Module):
                 use_cutedsl_bmm=use_cutedsl_triangle_multiplication,
                 use_count_hodlr=use_count_hodlr_triangle_multiplication,
                 sketch_rank=triangle_sketch_rank,
-                sketch_seed=triangle_sketch_seed + 1,  # Different seed for incoming
+                sketch_seed=triangle_sketch_seed + 1,
                 count_hodlr_block_size=triangle_count_hodlr_block_size,
                 count_hodlr_min_tokens=triangle_count_hodlr_min_tokens,
+                use_nystrom=use_nystrom_triangle_multiplication,
+                nystrom_samples=triangle_nystrom_samples,
             )
         elif fuse_projection_weights:
             self.tri_mul_out = FusedTriangleMultiplicationOutgoing(

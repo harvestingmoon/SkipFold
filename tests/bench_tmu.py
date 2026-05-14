@@ -23,15 +23,17 @@ import time
 C_Z       = 128    # pair embedding dim
 C_HIDDEN  = 128    # actual OF3 model hidden dim
 BATCH     = 1
-SKETCH_R  = 32    # r=64 < c_hidden=128 → actual speedup
+SKETCH_R  = 128    # CountSketch rank (unused with Nystrom)
 BLOCK_SZ  = 128    # HODLR diagonal block size
 WARMUP    = 3
 REPS      = 10
 DEVICE    = "cuda"
+USE_NYSTROM = True            # spatial Nystrom (False  for channel CountSketch)
+NYSTROM_M   = 200             # spatial k-indices to sample (M < N)
 
 Ns = [256, 384, 512, 640, 768, 896, 1024, 1182, 1536, 2048, 3072, 4096, 6144, 8192]
 
-def make_tmu(use_hodlr, min_tokens=0, outgoing=True):
+def make_tmu(use_hodlr, min_tokens=0, outgoing=True, use_nystrom=False, nystrom_m=128):
     from triangular_multiplicative_update_v2 import TriangularMultiplicativeUpdateV2
     m = TriangularMultiplicativeUpdateV2(
         c_z=C_Z,
@@ -41,6 +43,8 @@ def make_tmu(use_hodlr, min_tokens=0, outgoing=True):
         count_hodlr_min_tokens=min_tokens,
         sketch_rank=SKETCH_R,
         count_hodlr_block_size=BLOCK_SZ,
+        use_nystrom=use_nystrom,
+        nystrom_samples=nystrom_m,
     ).to(DEVICE).to(torch.bfloat16)
     m.eval()
     return m
@@ -71,11 +75,12 @@ def timed_run(fn, z, mask):
     return times[len(times)//2], peak_mem  # (median, peak_MB)
 
 
-print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {'HODLR (ms)':>12}  {'speedup':>8}  {'mem_exact':>10}  {'mem_hodlr':>10}  {'backend'}")
-print("-" * 90)
+mode_str = f"Nyström(M={NYSTROM_M})" if USE_NYSTROM else f"CountSketch(r={SKETCH_R})"
+print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {mode_str + ' (ms)':>20}  {'speedup':>8}  {'mem_exact':>10}  {'mem_approx':>10}  {'backend'}")
+print("-" * 105)
 
 exact_tmu = make_tmu(use_hodlr=False)
-hodlr_tmu = make_tmu(use_hodlr=True,  min_tokens=0)  # always HODLR
+hodlr_tmu = make_tmu(use_hodlr=True, min_tokens=0, use_nystrom=USE_NYSTROM, nystrom_m=NYSTROM_M)
 
 OOM_THRESHOLD_N = 4096   # beyond this, exact BMM OOMs — skip
 

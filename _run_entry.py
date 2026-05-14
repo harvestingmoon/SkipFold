@@ -29,9 +29,11 @@ if __name__ == "__main__":
     sketch_rank  = int(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7].isdigit() else 64
     hodlr_block  = int(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8].isdigit() else 128
     hodlr_min_nt = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9].isdigit() else 512
+    use_nystrom  = sys.argv[10].lower() == "true" if len(sys.argv) > 10 else False
+    nystrom_samp = int(sys.argv[11]) if len(sys.argv) > 11 and sys.argv[11].isdigit() else 128
 
     runner_yaml = None
-    for i, arg in enumerate(sys.argv[10:], start=10):
+    for i, arg in enumerate(sys.argv[12:], start=12):
         if arg == "--runner-yaml" and i + 1 < len(sys.argv):
             runner_yaml = sys.argv[i + 1]
             break
@@ -44,6 +46,8 @@ if __name__ == "__main__":
         sketch_rank=sketch_rank,
         hodlr_block=hodlr_block,
         hodlr_min_tokens=hodlr_min_nt,
+        use_nystrom=use_nystrom,
+        nystrom_samples=nystrom_samp,
     )
 
     # ── now it is safe to import openfold3 ───────────────────────────────────

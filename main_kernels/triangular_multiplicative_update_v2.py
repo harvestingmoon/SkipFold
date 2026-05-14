@@ -162,6 +162,9 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		sketch_seed: int = 42,
 		count_hodlr_block_size: int = 128,
 		count_hodlr_min_tokens: int = 512,
+		# Nyström parameters (spatial index sampling)
+		use_nystrom: bool = False,
+		nystrom_samples: int = 128,
 	):
 		super().__init__()
 		self.c_z = c_z
@@ -171,7 +174,9 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		self.use_prepacked_bmm = use_prepacked_bmm
 		self.use_cutedsl_bmm = use_cutedsl_bmm
 		self.use_count_hodlr = use_count_hodlr
+		self.use_nystrom = use_nystrom
 		self.sketch_rank = sketch_rank
+		self.nystrom_samples = nystrom_samples
 		self.count_hodlr_block_size = count_hodlr_block_size
 		self.count_hodlr_min_tokens = count_hodlr_min_tokens
 		self.last_combine_backend = "uninitialized"
@@ -184,11 +189,12 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		# Initialize CountSketch random maps for Count-HODLR
 		if self.use_count_hodlr:
 			# hash_map: [c_hidden] → int in [0, sketch_rank-1]
+			# Use random permutation + modulo for UNIFORM bucket assignment
+			# (torch.randint creates empty buckets when r ≈ c_hidden!)
 			# sign_map: [c_hidden] → float in {-1.0, 1.0}
 			rng = torch.Generator().manual_seed(sketch_seed)
-			hash_map = torch.randint(
-				0, self.sketch_rank, (self.c_hidden,), generator=rng, dtype=torch.int32
-			)
+			perm = torch.randperm(self.c_hidden, generator=rng, dtype=torch.int32)
+			hash_map = (perm % self.sketch_rank).to(torch.int32)
 			sign_map = (
 				torch.randint(0, 2, (self.c_hidden,), generator=rng).float() * 2.0 - 1.0
 			)
@@ -507,48 +513,65 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 
 		z_norm = self.layer_norm_in(z)
 
-		# === Count-HODLR Fast Path ===
-		# Global CountSketch + exact dense diagonal blocks
+		# === Count-HODLR Fast Path (V2: sketches GATED activations) ===
 		# Only activate for sequences long enough for the approximation to be valid.
 		N_seq = z.shape[-2]
 		if self.use_count_hodlr and N_seq >= self.count_hodlr_min_tokens:
-			self.last_combine_backend = "count-hodlr"
-
-			# Standard projections for CountSketch + exact diagonal paths
+			# Compute GATED projections (gate + projection applied BEFORE sketching)
 			ab = self.sigmoid(self.linear_ab_g(z_norm))
 			ab = ab * self.linear_ab_p(z_norm)
 			ab = ab * mask
-
-			a, b = torch.chunk(ab, 2, dim=-1)
-
-			# Phase 1: Global CountSketch via CuTe kernel
-			# Split fused weight into W_A and W_B
-			weight_ab = self.linear_ab_p.weight
-			w_a = weight_ab[:self.c_hidden, :]
-			w_b = weight_ab[self.c_hidden:, :]
+			a, b = torch.chunk(ab, 2, dim=-1)  # each: [*, N, N, c_hidden] — GATED
 
 			import pairformer_cute_cs_tmu as _ch
-			z_sketched, diag_blocks = _ch.count_hodlr_tmu_forward(
-				z_norm, a, b, w_a, w_b,
+
+			if self.use_nystrom:
+				self.last_combine_backend = f"nystrom-m{self.nystrom_samples}"
+				layer_seed = getattr(self, 'sketch_seed', 42)
+				x_nystrom, diag_blocks = _ch.nystrom_tmu_forward(
+					a, b,
+					nystrom_samples=self.nystrom_samples,
+					block_size=self.count_hodlr_block_size,
+					outgoing=self.outgoing,
+					rng_seed=layer_seed,
+				)
+				# x_nystrom is already [*, N, N, c_hidden] — no unsketch
+				for s, e, blk in diag_blocks:
+					x_nystrom[..., s:e, s:e, :] = blk
+				x = self.layer_norm_out_exact(x_nystrom)
+				x = self.linear_z_exact(x)
+				g = self.sigmoid(self.linear_g(z_norm))
+				x = x * g
+				return x
+
+			self.last_combine_backend = "count-hodlr-v2"
+			z_sketched, diag_blocks = _ch.count_hodlr_tmu_forward_v2(
+				a, b,
 				self.hash_map, self.sign_map,
 				self.sketch_rank,
 				self.count_hodlr_block_size,
 				self.outgoing,
 			)
+			# z_sketched: [*, N, N, sketch_rank]
+			# diag_blocks: list of (s, e, blk) where blk is [*, B, B, c_hidden]
 
-			# Phase 2: Project sketch output
-			x_sketch = self.layer_norm_out(z_sketched)
-			x_sketch = self.linear_z(x_sketch)
+			# Phase 4: Unsketch → c_hidden space (unbiased estimator of exact bmm)
+			x = _ch.countsketch_unsketch(
+				z_sketched, self.hash_map, self.sign_map, self.c_hidden
+			)  # [*, N, N, c_hidden]
 
-			# Phase 3: Project exact diagonal blocks and splice (no dense allocation)
+			# Phase 5: Splice exact diagonal blocks BEFORE output projection
+			# All entries (sketched + exact) now share the same checkpoint LN+Linear
 			for s, e, blk in diag_blocks:
-				blk = self.count_hodlr_layer_norm_diag(blk)    # LN on dense block only
-				blk = self.count_hodlr_linear_z_diag(blk)      # Linear on dense block only
-				x_sketch[..., s:e, s:e, :] = blk               # Splice
+				x[..., s:e, s:e, :] = blk  # splice in c_hidden space
 
-			# Apply gating
+			# Phase 6: Output projection with CHECKPOINT weights (no random layers)
+			x = self.layer_norm_out_exact(x)   # checkpoint LN: c_hidden → c_hidden
+			x = self.linear_z_exact(x)          # checkpoint Linear: c_hidden → c_z
+
+			# Outer gate
 			g = self.sigmoid(self.linear_g(z_norm))
-			x = x_sketch * g
+			x = x * g
 			return x
 
 		# === Standard O(N^3) Paths ===

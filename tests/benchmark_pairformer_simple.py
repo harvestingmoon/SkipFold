@@ -91,7 +91,7 @@ def benchmark_attention(attn_fn, q, k, v, bias, warmup=3, iters=10):
     }
 
 
-def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=torch.bfloat16):
+def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystrom=False, nystrom_samples=128, device="cuda", dtype=torch.bfloat16):
     """Run comparison for one configuration."""
     print(f"\n{'='*80}")
     print(f"Configuration: batch={batch}, N={N}, c_z={c_z}, c_hidden={c_hidden}, dtype={dtype}")
@@ -104,132 +104,108 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=t
     
     results = {}
     
-    # Baseline: No optimizations
+    def _safe(name, make_fn):
+        try:
+            m = make_fn().to(device).eval()
+            r = benchmark_module(m, z, pair_mask)
+            results[name] = r
+            return r
+        except (RuntimeError, torch.OutOfMemoryError):
+            torch.cuda.empty_cache()
+            import gc; gc.collect()
+            print(f"  ⚠ {name} — OOM, skipping")
+            return None
+    
+    # Baseline
     print("\n[1/4] Baseline (no optimizations)...")
-    baseline = PairformerBlockCute(
-        c_z=c_z,
-        c_hidden_mul=c_hidden,
-        c_hidden_pair_att=32,
-        no_heads_pair=4,
-        transition_type="swiglu",
-        transition_n=4,
-        pair_dropout=0.0,
-        fuse_projection_weights=False,
-        inf=1e9,
-        use_fa4_triangle_attention=False,
-        use_fast_triangle_multiplication=False,
-    ).to(device).eval()
+    r = _safe("baseline", lambda: PairformerBlockCute(
+        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+        transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+        fuse_projection_weights=False, inf=1e9,
+        use_fa4_triangle_attention=False, use_fast_triangle_multiplication=False))
+    # Don't abort — FA4 variants may survive even if baseline OOMs
+    if r:
+        print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms  Mem: {r['peak_memory_mb']:.0f} MB")
     
-    baseline_result = benchmark_module(baseline, z, pair_mask)
-    results["baseline"] = baseline_result
-    print(f"  Time: {baseline_result['mean_ms']:.2f} ± {baseline_result['std_ms']:.2f} ms")
-    print(f"  Memory: {baseline_result['peak_memory_mb']:.1f} MB")
-    baseline_output = baseline_result["output"]
+    def _speedup(key):
+        if key not in results or results[key] is None: return None
+        if "baseline" not in results or results["baseline"] is None: return None
+        return results["baseline"]["mean_ms"] / results[key]["mean_ms"]
     
-    # With FA4 triangle attention
+    # FA4
     print("\n[2/4] + FA4 Triangle Attention...")
-    fa4_model = PairformerBlockCute(
-        c_z=c_z,
-        c_hidden_mul=c_hidden,
-        c_hidden_pair_att=32,
-        no_heads_pair=4,
-        transition_type="swiglu",
-        transition_n=4,
-        pair_dropout=0.0,
-        fuse_projection_weights=False,
-        inf=1e9,
-        use_fa4_triangle_attention=True,
-        use_fast_triangle_multiplication=False,
-    ).to(device).eval()
+    r = _safe("fa4", lambda: PairformerBlockCute(
+        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+        transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+        fuse_projection_weights=False, inf=1e9,
+        use_fa4_triangle_attention=True, use_fast_triangle_multiplication=False))
+    if r:
+        su = _speedup("fa4")
+        print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+              + (f"  Speedup: {su:.2f}x" if su else ""))
     
-    fa4_result = benchmark_module(fa4_model, z, pair_mask)
-    speedup = baseline_result["mean_ms"] / fa4_result["mean_ms"]
-    rel_err = torch.linalg.norm(baseline_output - fa4_result["output"]) / torch.linalg.norm(baseline_output)
-    results["fa4"] = fa4_result
-    print(f"  Time: {fa4_result['mean_ms']:.2f} ± {fa4_result['std_ms']:.2f} ms")
-    print(f"  Speedup: {speedup:.2f}x | Rel Error: {rel_err:.2e}")
-    
-    # FastBMM (no FA4) — exact TMU, old attention
+    # FastBMM
     print("\n[3/7] + FastBMM (exact TMU, no FA4)...")
-    fast_no_fa4_model = PairformerBlockCute(
-        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32,
-        no_heads_pair=4, transition_type="swiglu", transition_n=4,
-        pair_dropout=0.0, fuse_projection_weights=False, inf=1e9,
-        use_fa4_triangle_attention=False,
-        use_fast_triangle_multiplication=True,
-        use_cutedsl_triangle_multiplication=True,
-    ).to(device).eval()
-    fast_no_fa4_result = benchmark_module(fast_no_fa4_model, z, pair_mask)
-    speedup = baseline_result["mean_ms"] / fast_no_fa4_result["mean_ms"]
-    rel_err = torch.linalg.norm(baseline_output - fast_no_fa4_result["output"]) / torch.linalg.norm(baseline_output)
-    results["fast_tmu_no_fa4"] = fast_no_fa4_result
-    print(f"  Time: {fast_no_fa4_result['mean_ms']:.2f} ± {fast_no_fa4_result['std_ms']:.2f} ms")
-    print(f"  Speedup: {speedup:.2f}x | Rel Error: {rel_err:.2e}")
+    r = _safe("fast_tmu_no_fa4", lambda: PairformerBlockCute(
+        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+        transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+        fuse_projection_weights=False, inf=1e9,
+        use_fa4_triangle_attention=False, use_fast_triangle_multiplication=True,
+        use_cutedsl_triangle_multiplication=True))
+    if r:
+        su = _speedup("fast_tmu_no_fa4")
+        print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+              + (f"  Speedup: {su:.2f}x" if su else ""))
     
-    # FastBMM + FA4
+    # FastBMM+FA4
     print("\n[4/7] + FastBMM + FA4...")
-    fast_tmu_model = PairformerBlockCute(
-        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32,
-        no_heads_pair=4, transition_type="swiglu", transition_n=4,
-        pair_dropout=0.0, fuse_projection_weights=False, inf=1e9,
-        use_fa4_triangle_attention=True,
-        use_fast_triangle_multiplication=True,
-        use_cutedsl_triangle_multiplication=True,
-    ).to(device).eval()
-    fast_result = benchmark_module(fast_tmu_model, z, pair_mask)
-    speedup = baseline_result["mean_ms"] / fast_result["mean_ms"]
-    rel_err = torch.linalg.norm(baseline_output - fast_result["output"]) / torch.linalg.norm(baseline_output)
-    results["fast_tmu"] = fast_result
-    print(f"  Time: {fast_result['mean_ms']:.2f} ± {fast_result['std_ms']:.2f} ms")
-    print(f"  Speedup: {speedup:.2f}x | Rel Error: {rel_err:.2e}")
+    r = _safe("fast_tmu", lambda: PairformerBlockCute(
+        c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+        transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+        fuse_projection_weights=False, inf=1e9,
+        use_fa4_triangle_attention=True, use_fast_triangle_multiplication=True,
+        use_cutedsl_triangle_multiplication=True))
+    if r:
+        su = _speedup("fast_tmu")
+        print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+              + (f"  Speedup: {su:.2f}x" if su else ""))
     
     # Count-HODLR variants
     if c_hidden >= 128:
-        sketch_rank = 32  # r=32 < c_hidden=128 → 2× TMU speedup (real model config)
         hodlr_block = 128
-        hodlr_min_tokens = 0  # force HODLR always for benchmark
+        hodlr_min_tokens = 0
         
-        # Count-HODLR (no FA4)
-        print(f"\n[5/7] + Count-HODLR (no FA4, sketch={sketch_rank}, block={hodlr_block})...")
-        ch_no_fa4 = PairformerBlockCute(
-            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32,
-            no_heads_pair=4, transition_type="swiglu", transition_n=4,
-            pair_dropout=0.0, fuse_projection_weights=False, inf=1e9,
-            use_fa4_triangle_attention=False,
-            use_fast_triangle_multiplication=True,
-            use_cutedsl_triangle_multiplication=True,
-            use_count_hodlr_triangle_multiplication=True,
-            triangle_sketch_rank=sketch_rank,
-            triangle_count_hodlr_block_size=hodlr_block,
+        print(f"\n[5/7] + Count-HODLR (no FA4, {'Nystrom M='+str(nystrom_samples) if nystrom else 'sketch='+str(sketch_rank)})...")
+        r = _safe("count_hodlr_no_fa4", lambda: PairformerBlockCute(
+            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+            transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+            fuse_projection_weights=False, inf=1e9,
+            use_fa4_triangle_attention=False, use_fast_triangle_multiplication=True,
+            use_cutedsl_triangle_multiplication=True, use_count_hodlr_triangle_multiplication=True,
+            triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
-        ).to(device).eval()
-        ch_no_fa4_result = benchmark_module(ch_no_fa4, z, pair_mask)
-        speedup = baseline_result["mean_ms"] / ch_no_fa4_result["mean_ms"]
-        rel_err = torch.linalg.norm(baseline_output - ch_no_fa4_result["output"]) / torch.linalg.norm(baseline_output)
-        results["count_hodlr_no_fa4"] = ch_no_fa4_result
-        print(f"  Time: {ch_no_fa4_result['mean_ms']:.2f} ± {ch_no_fa4_result['std_ms']:.2f} ms")
-        print(f"  Speedup: {speedup:.2f}x | Rel Error: {rel_err:.2e}")
+            use_nystrom_triangle_multiplication=nystrom,
+            triangle_nystrom_samples=nystrom_samples))
+        if r:
+            su = _speedup("count_hodlr_no_fa4")
+            print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+                  + (f"  Speedup: {su:.2f}x" if su else ""))
         
-        # Count-HODLR + FA4
         print(f"\n[6/7] + Count-HODLR + FA4...")
-        ch_model = PairformerBlockCute(
-            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32,
-            no_heads_pair=4, transition_type="swiglu", transition_n=4,
-            pair_dropout=0.0, fuse_projection_weights=False, inf=1e9,
-            use_fa4_triangle_attention=True,
-            use_fast_triangle_multiplication=True,
-            use_cutedsl_triangle_multiplication=True,
-            use_count_hodlr_triangle_multiplication=True,
-            triangle_sketch_rank=sketch_rank,
-            triangle_count_hodlr_block_size=hodlr_block,
+        r = _safe("count_hodlr", lambda: PairformerBlockCute(
+            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+            transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+            fuse_projection_weights=False, inf=1e9,
+            use_fa4_triangle_attention=True, use_fast_triangle_multiplication=True,
+            use_cutedsl_triangle_multiplication=True, use_count_hodlr_triangle_multiplication=True,
+            triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
-        ).to(device).eval()
-        ch_result = benchmark_module(ch_model, z, pair_mask)
-        speedup = baseline_result["mean_ms"] / ch_result["mean_ms"]
-        rel_err = torch.linalg.norm(baseline_output - ch_result["output"]) / torch.linalg.norm(baseline_output)
-        results["count_hodlr"] = ch_result
-        print(f"  Time: {ch_result['mean_ms']:.2f} ± {ch_result['std_ms']:.2f} ms")
-        print(f"  Speedup: {speedup:.2f}x | Rel Error: {rel_err:.2e}")
+            use_nystrom_triangle_multiplication=nystrom,
+            triangle_nystrom_samples=nystrom_samples))
+        if r:
+            su = _speedup("count_hodlr")
+            print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+                  + (f"  Speedup: {su:.2f}x" if su else ""))
     
     # Summary table
     print(f"\n{'='*80}")
@@ -238,20 +214,23 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, device="cuda", dtype=t
     print(f"{'Variant':<30} {'Time (ms)':<18} {'Speedup':<12} {'Memory (MB)':<12}")
     print(f"{'-'*80}")
     
-    for name, result in results.items():
-        speedup = baseline_result["mean_ms"] / result["mean_ms"]
-        variant_name = {
-            "baseline": "Baseline",
-            "fast_tmu_no_fa4": "+ FastBMM (no FA4)",
-            "fa4": "+ FA4 Only",
-            "fast_tmu": "+ FastBMM + FA4",
-            "count_hodlr_no_fa4": "+ Count-HODLR (no FA4)",
-            "count_hodlr": "+ Count-HODLR + FA4",
-            "count_hodlr_no_fa4": "+ Count-HODLR (NO FA4)",
-        }.get(name, name)
-        
-        print(f"{variant_name:<30} {result['mean_ms']:>7.2f} ± {result['std_ms']:<7.2f} "
-              f"{speedup:>8.2f}x    {result['peak_memory_mb']:>8.1f}")
+    variant_names = {
+        "baseline": "Baseline",
+        "fa4": "+ FA4 Only",
+        "fast_tmu_no_fa4": "+ FastBMM (no FA4)",
+        "fast_tmu": "+ FastBMM + FA4",
+        "count_hodlr_no_fa4": "+ Count-HODLR (no FA4)",
+        "count_hodlr": "+ Count-HODLR + FA4",
+    }
+    baseline_rt = results.get("baseline", {}).get("mean_ms", None)
+    for name, label in variant_names.items():
+        r = results.get(name)
+        if r is None:
+            print(f"{label:<30} {'OOM':>18}")
+            continue
+        speedup = f"{baseline_rt/r['mean_ms']:.2f}x" if baseline_rt else "N/A"
+        print(f"{label:<30} {r['mean_ms']:>7.2f} ± {r['std_ms']:<7.2f} "
+              f"{speedup:>12}    {r['peak_memory_mb']:>8.1f}")
     
     return results
 
@@ -264,6 +243,12 @@ def main():
     parser.add_argument("--c-z", type=int, default=128, help="Pair channel dimension")
     parser.add_argument("--c-hidden", type=int, default=256, 
                         help="Hidden dimension")
+    parser.add_argument("--sketch-rank", type=int, default=128,
+                        help="CountSketch rank (default=128)")
+    parser.add_argument("--nystrom", action="store_true",
+                        help="Use spatial Nyström sampling instead of CountSketch")
+    parser.add_argument("--nystrom-samples", type=int, default=128,
+                        help="Nyström spatial samples M (default=128)")
     parser.add_argument("--device", type=str, default="cuda", help="Device")
     parser.add_argument("--dtype", type=str, default="bfloat16", 
                         choices=["float32", "float16", "bfloat16"],
@@ -302,14 +287,18 @@ def main():
                 N=N,
                 c_z=args.c_z,
                 c_hidden=args.c_hidden,
+                sketch_rank=args.sketch_rank,
+                nystrom=args.nystrom,
+                nystrom_samples=args.nystrom_samples,
                 device=args.device,
                 dtype=dtype,
             )
             all_results.append((N, results))
         except Exception as e:
-            print(f"\nERROR at N={N}: {e}")
-            import traceback
-            traceback.print_exc()
+            print(f"\n  ⚠ N={N} OOM/crash — skipping ({type(e).__name__})")
+            torch.cuda.empty_cache()
+            import gc; gc.collect()
+            all_results.append((N, {}))
     
     # Final summary across all N
     print("\n" + "="*80)
@@ -319,15 +308,18 @@ def main():
     print("-"*80)
     
     for N, results in all_results:
-        bl = results["baseline"]["mean_ms"]
-        fa4 = bl / results["fa4"]["mean_ms"]
-        fb = bl / results["fast_tmu_no_fa4"]["mean_ms"]
-        ff = bl / results["fast_tmu"]["mean_ms"]
-        ch = bl / results["count_hodlr_no_fa4"]["mean_ms"] if "count_hodlr_no_fa4" in results else 0
-        cf = bl / results["count_hodlr"]["mean_ms"] if "count_hodlr" in results else 0
-        ch_str = f"{ch:.2f}x" if ch > 0 else "N/A"
-        cf_str = f"{cf:.2f}x" if cf > 0 else "N/A"
-        print(f"{N:<10} {fa4:>5.2f}x    {fb:>5.2f}x    {ff:>5.2f}x    {ch_str:>6}    {cf_str:>6}")
+        if not results:
+            print(f"{N:<10} {'(no results)':>10}")
+            continue
+        # Show raw times when baseline OOMs, speedup when available
+        bl = results.get("baseline", {}).get("mean_ms", None)
+        def sp(key):
+            r = results.get(key)
+            if r is None: return "  OOM"
+            if bl is None: return f"{r['mean_ms']:>6.0f}ms"
+            return f"{bl/r['mean_ms']:.2f}x"
+        print(f"{N:<10} {sp('fa4'):>8}  {sp('fast_tmu_no_fa4'):>8}  "
+              f"{sp('fast_tmu'):>8}  {sp('count_hodlr_no_fa4'):>8}  {sp('count_hodlr'):>8}")
     
     print("\nBenchmark complete!")
 

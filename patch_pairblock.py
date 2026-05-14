@@ -41,6 +41,8 @@ _USE_COUNT_HODLR = False
 _SKETCH_RANK = 64    # r=64 < c_hidden=128 → O(N²×64) vs exact O(N²×128) → ~2x TMU speedup
 _HODLR_BLOCK = 128
 _HODLR_MIN_TOKENS = 512  # HODLR only activates when N_tokens >= this
+_USE_NYSTROM = False     # spatial Nyström sampling (unbiased, no hash collisions)
+_NYSTROM_SAMPLES = 128   # number of spatial k-indices to sample (M)
 
 
 class _PairBlockCuteAdapter(PairformerBlockCute):
@@ -122,9 +124,10 @@ def upgrade_tmu(root: nn.Module) -> None:
             continue
         c_z = module.tri_mul_out.c_z
         c_hidden = module.tri_mul_out.c_hidden
-        if c_hidden < _SKETCH_RANK:
-            skipped += 1
-            continue
+        # If sketch_rank >= c_hidden, no compression is possible — use exact V2
+        use_hodlr_this = _USE_COUNT_HODLR and (c_hidden > _SKETCH_RANK)
+        if _USE_COUNT_HODLR and c_hidden <= _SKETCH_RANK:
+            skipped += 1  # no compression, using V2 exact (not skipped, just exact)
 
         for attr, cls, seed_offset in [
             ("tri_mul_out", TriangularMultiplicationOutgoingV2, 0),
@@ -135,20 +138,28 @@ def upgrade_tmu(root: nn.Module) -> None:
                 c_z=c_z,
                 c_hidden=c_hidden,
                 linear_init_params=lin_init.pair_block_init.fused_tri_mul,
-                use_count_hodlr=_USE_COUNT_HODLR,
+                use_count_hodlr=use_hodlr_this,
                 sketch_rank=_SKETCH_RANK,
                 sketch_seed=42 + seed_offset,
                 count_hodlr_block_size=_HODLR_BLOCK,
                 count_hodlr_min_tokens=_HODLR_MIN_TOKENS,
+                use_nystrom=_USE_NYSTROM,
+                nystrom_samples=_NYSTROM_SAMPLES,
             ).to(next(old.parameters()).device)
             new.load_from_original(old)
             setattr(module, attr, new)
             swapped += 1
 
-    mode = "V2+HODLR" if _USE_COUNT_HODLR else "V2 (exact BMM)"
+    if _USE_NYSTROM:
+        mode = f"V2+Nyström(M={_NYSTROM_SAMPLES})"
+    elif _USE_COUNT_HODLR:
+        mode = "V2+HODLR (CountSketch channels)"
+    else:
+        mode = "V2 (exact BMM)"
+    exact_blocks = skipped if _USE_COUNT_HODLR else 0
     print(
-        f"[openfoldkernels] TMU upgrade: {swapped} blocks → {mode}, "
-        f"{skipped} skipped (c_hidden < sketch_rank={_SKETCH_RANK})"
+        f"[openfoldkernels] TMU upgrade: {swapped} → {mode}, "
+        f"{exact_blocks} exact (c_hidden≤sketch_rank={_SKETCH_RANK})"
     )
 
 
@@ -171,17 +182,21 @@ def apply(
     sketch_rank: int = 128,
     hodlr_block: int = 128,
     hodlr_min_tokens: int = 512,
+    use_nystrom: bool = False,
+    nystrom_samples: int = 128,
 ) -> None:
     """Phase 1: patch PairBlock for FA4 attention, and queue TMU upgrade.
 
     Must be called before any openfold3 model modules are instantiated.
     """
-    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS
+    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS, _USE_NYSTROM, _NYSTROM_SAMPLES
     _USE_FA4 = use_fa4
     _USE_COUNT_HODLR = use_count_hodlr
     _SKETCH_RANK = sketch_rank
     _HODLR_BLOCK = hodlr_block
     _HODLR_MIN_TOKENS = hodlr_min_tokens
+    _USE_NYSTROM = use_nystrom
+    _NYSTROM_SAMPLES = nystrom_samples
 
     import openfold3.core.model.latent.base_blocks as _bb
     import openfold3.core.model.latent.pairformer as _pf
@@ -193,11 +208,14 @@ def apply(
     _bs.PairBlock = _PairBlockCuteAdapter
     _evo.PairBlock = _PairBlockCuteAdapter
 
-    # Always patch the inference runner so V2 TMU is used for both exact and HODLR.
-    # The use_count_hodlr flag inside V2 controls whether HODLR activates.
     _patch_inference_runner()
 
-    mode = "V2+HODLR" if use_count_hodlr else "V2 (exact BMM)"
+    if use_nystrom:
+        mode = f"V2+Nyström(M={nystrom_samples})"
+    elif use_count_hodlr:
+        mode = "V2+HODLR (CountSketch channels)"
+    else:
+        mode = "V2 (exact BMM)"
     print(
         f"[openfoldkernels] PairBlock → FA4 attention patched. "
         f"TMU → {mode} (activates HODLR when N_tokens >= {hodlr_min_tokens})"

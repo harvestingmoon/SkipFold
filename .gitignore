@@ -9,4 +9,9 @@ eval_agent.md
 eval_accuracy.sh
 openfold_output_exact/
 openfold_output_hodlr/
+casp16/
+casp16_ablation/
+casp16_ablation_v2/
+casp16_nystrom_ablation/
+check_r64/
 
