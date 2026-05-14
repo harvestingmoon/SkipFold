@@ -164,7 +164,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		count_hodlr_min_tokens: int = 512,
 		# Nyström parameters (spatial index sampling)
 		use_nystrom: bool = False,
-		nystrom_samples: int = 128,
+		sampling_divisor: int = 3,
 	):
 		super().__init__()
 		self.c_z = c_z
@@ -176,7 +176,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		self.use_count_hodlr = use_count_hodlr
 		self.use_nystrom = use_nystrom
 		self.sketch_rank = sketch_rank
-		self.nystrom_samples = nystrom_samples
+		self.sampling_divisor = sampling_divisor
 		self.count_hodlr_block_size = count_hodlr_block_size
 		self.count_hodlr_min_tokens = count_hodlr_min_tokens
 		self.last_combine_backend = "uninitialized"
@@ -526,11 +526,11 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			import pairformer_cute_cs_tmu as _ch
 
 			if self.use_nystrom:
-				self.last_combine_backend = f"nystrom-m{self.nystrom_samples}"
+				self.last_combine_backend = f"nystrom-d{self.sampling_divisor}"
 				layer_seed = getattr(self, 'sketch_seed', 42)
 				x_nystrom, diag_blocks = _ch.nystrom_tmu_forward(
 					a, b,
-					nystrom_samples=self.nystrom_samples,
+					sampling_divisor=self.sampling_divisor,
 					block_size=self.count_hodlr_block_size,
 					outgoing=self.outgoing,
 					rng_seed=layer_seed,

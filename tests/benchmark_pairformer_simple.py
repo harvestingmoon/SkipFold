@@ -91,7 +91,7 @@ def benchmark_attention(attn_fn, q, k, v, bias, warmup=3, iters=10):
     }
 
 
-def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystrom=False, nystrom_samples=128, device="cuda", dtype=torch.bfloat16):
+def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystrom=False, sampling_divisor=3, device="cuda", dtype=torch.bfloat16):
     """Run comparison for one configuration."""
     print(f"\n{'='*80}")
     print(f"Configuration: batch={batch}, N={N}, c_z={c_z}, c_hidden={c_hidden}, dtype={dtype}")
@@ -175,7 +175,7 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         hodlr_block = 128
         hodlr_min_tokens = 0
         
-        print(f"\n[5/7] + Count-HODLR (no FA4, {'Nystrom M='+str(nystrom_samples) if nystrom else 'sketch='+str(sketch_rank)})...")
+        print(f"\n[5/7] + Count-HODLR (no FA4, {'Nyström div='+str(sampling_divisor) if nystrom else 'sketch='+str(sketch_rank)})...")
         r = _safe("count_hodlr_no_fa4", lambda: PairformerBlockCute(
             c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
             transition_type="swiglu", transition_n=4, pair_dropout=0.0,
@@ -185,7 +185,7 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
             use_nystrom_triangle_multiplication=nystrom,
-            triangle_nystrom_samples=nystrom_samples))
+            triangle_sampling_divisor=sampling_divisor))
         if r:
             su = _speedup("count_hodlr_no_fa4")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -201,7 +201,7 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
             use_nystrom_triangle_multiplication=nystrom,
-            triangle_nystrom_samples=nystrom_samples))
+            triangle_sampling_divisor=sampling_divisor))
         if r:
             su = _speedup("count_hodlr")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -247,8 +247,8 @@ def main():
                         help="CountSketch rank (default=128)")
     parser.add_argument("--nystrom", action="store_true",
                         help="Use spatial Nyström sampling instead of CountSketch")
-    parser.add_argument("--nystrom-samples", type=int, default=128,
-                        help="Nyström spatial samples M (default=128)")
+    parser.add_argument("--sampling-divisor", type=int, default=3,
+                        help="Nyström sampling divisor (M = ceil(N/div), default=3)")
     parser.add_argument("--device", type=str, default="cuda", help="Device")
     parser.add_argument("--dtype", type=str, default="bfloat16", 
                         choices=["float32", "float16", "bfloat16"],
@@ -289,7 +289,7 @@ def main():
                 c_hidden=args.c_hidden,
                 sketch_rank=args.sketch_rank,
                 nystrom=args.nystrom,
-                nystrom_samples=args.nystrom_samples,
+                sampling_divisor=args.sampling_divisor,
                 device=args.device,
                 dtype=dtype,
             )

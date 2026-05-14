@@ -28,12 +28,12 @@ BLOCK_SZ  = 128    # HODLR diagonal block size
 WARMUP    = 3
 REPS      = 10
 DEVICE    = "cuda"
-USE_NYSTROM = True            # spatial Nystrom (False  for channel CountSketch)
-NYSTROM_M   = 200             # spatial k-indices to sample (M < N)
+USE_NYSTROM      = True  # spatial Nyström (False for channel CountSketch)
+SAMPLING_DIVISOR = 4    # M = ceil(N/divisor)
 
 Ns = [256, 384, 512, 640, 768, 896, 1024, 1182, 1536, 2048, 3072, 4096, 6144, 8192]
 
-def make_tmu(use_hodlr, min_tokens=0, outgoing=True, use_nystrom=False, nystrom_m=128):
+def make_tmu(use_hodlr, min_tokens=0, outgoing=True, use_nystrom=False, sampling_divisor=3):
     from triangular_multiplicative_update_v2 import TriangularMultiplicativeUpdateV2
     m = TriangularMultiplicativeUpdateV2(
         c_z=C_Z,
@@ -44,7 +44,7 @@ def make_tmu(use_hodlr, min_tokens=0, outgoing=True, use_nystrom=False, nystrom_
         sketch_rank=SKETCH_R,
         count_hodlr_block_size=BLOCK_SZ,
         use_nystrom=use_nystrom,
-        nystrom_samples=nystrom_m,
+        sampling_divisor=sampling_divisor,
     ).to(DEVICE).to(torch.bfloat16)
     m.eval()
     return m
@@ -75,12 +75,12 @@ def timed_run(fn, z, mask):
     return times[len(times)//2], peak_mem  # (median, peak_MB)
 
 
-mode_str = f"Nyström(M={NYSTROM_M})" if USE_NYSTROM else f"CountSketch(r={SKETCH_R})"
-print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {mode_str + ' (ms)':>20}  {'speedup':>8}  {'mem_exact':>10}  {'mem_approx':>10}  {'backend'}")
-print("-" * 105)
+mode_str = f"Nyström(div={SAMPLING_DIVISOR})" if USE_NYSTROM else f"CountSketch(r={SKETCH_R})"
+print(f"\n{'N':>6}  {'exact-BMM (ms)':>16}  {mode_str + ' (ms)':>22}  {'speedup':>8}  {'mem_exact':>10}  {'mem_approx':>10}  {'backend'}")
+print("-" * 110)
 
 exact_tmu = make_tmu(use_hodlr=False)
-hodlr_tmu = make_tmu(use_hodlr=True, min_tokens=0, use_nystrom=USE_NYSTROM, nystrom_m=NYSTROM_M)
+hodlr_tmu = make_tmu(use_hodlr=True, min_tokens=0, use_nystrom=USE_NYSTROM, sampling_divisor=SAMPLING_DIVISOR)
 
 OOM_THRESHOLD_N = 4096   # beyond this, exact BMM OOMs — skip
 

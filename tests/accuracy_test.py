@@ -16,6 +16,8 @@ Metrics collected per target × config:
 Usage:
   cd /home/ubuntu/openfold-3/openfoldkernels
   python3 tests/accuracy_test.py [--max-targets N] [--out-dir DIR]
+  python3 tests/accuracy_test.py --diverse 3                         # 3 diverse targets
+  python3 tests/accuracy_test.py --targets T0271s6,T0240,T0218        # specific targets
 
 cd /home/ubuntu/openfold-3/openfoldkernels
 source ~/miniconda3/bin/activate kernel
@@ -67,11 +69,11 @@ CONFIGS = [
     },
     {
         "name": "hodlr_only",
-        "label": "Nyström M=200 (no FA4)",
+        "label": "Nyström div=4 (no FA4)",
         "env": {"OF3_USE_FA4": "false", "OF3_USE_HODLR": "true",
                 "OF3_SKETCH_RANK": "128",
                 "OF3_USE_NYSTROM": "true",
-                "OF3_NYSTROM_SAMPLES": "200"},
+                "OF3_SAMPLING_DIVISOR": "4"},
     },
     {
         "name": "fa4_only",
@@ -80,16 +82,15 @@ CONFIGS = [
     },
     {
         "name": "hodlr_fa4",
-        "label": "Nyström M=200 + FA4",
+        "label": "Nyström div=4 + FA4",
         "env": {"OF3_USE_FA4": "true", "OF3_USE_HODLR": "true",
                 "OF3_SKETCH_RANK": "128",
                 "OF3_USE_NYSTROM": "true",
-                "OF3_NYSTROM_SAMPLES": "200"},
+                "OF3_SAMPLING_DIVISOR": "4"},
     },
 ]
 
 
-# ─── helpers ────────────────────────────────────────────────────────────────
 
 def extract_sequence_from_archive(tar_path: Path) -> tuple[str, str]:
     """Return (sequence, first_member_name) from a CASP prediction archive."""
@@ -165,7 +166,8 @@ def run_config(
     print(f"    → {config['label']}")
     print(f"      FA4={config['env'].get('OF3_USE_FA4','?')}  "
           f"HODLR={config['env'].get('OF3_USE_HODLR','?')}  "
-          f"RANK={config['env'].get('OF3_SKETCH_RANK','N/A')}")
+          f"Nyström={config['env'].get('OF3_USE_NYSTROM','?')}  "
+          f"Div={config['env'].get('OF3_SAMPLING_DIVISOR','N/A')}")
     print(f"      output: {out_dir}")
     sys.stdout.flush()
 
@@ -276,6 +278,10 @@ def main():
         "--targets", type=str, default=None,
         help="Comma-separated list of specific target IDs to run (e.g. T0271s6,T0272s6,T0240)",
     )
+    parser.add_argument(
+        "--diverse", type=int, default=0,
+        help="Select N targets from diverse length buckets. N=3 picks one each from [500-800), [800-1200), [1200-1800). Uses fixed random seed per bucket.",
+    )
     args = parser.parse_args()
 
     out_root = Path(args.out_dir)
@@ -292,7 +298,26 @@ def main():
     all_targets = get_casp16_targets(min_len=args.min_len)
     print(f"  Found {len(all_targets)} targets with length >= {args.min_len}")
 
-    if args.targets:
+    if args.diverse > 0:
+        # Bucket targets by length for diverse sampling
+        buckets = [
+            ("500-800",    500,  800),
+            ("800-1200",    800, 1200),
+            ("1200-1800",  1200, 1800),
+        ]
+        selected = []
+        for i in range(min(args.diverse, len(buckets))):
+            label, lo, hi = buckets[i]
+            pool = [t for t in all_targets if lo <= t["length"] < hi]
+            if not pool:
+                print(f"  [warn] No targets in bucket {label}")
+                continue
+            rng = np.random.RandomState(42 + i)
+            pick = pool[rng.randint(0, len(pool))]
+            pick["bucket"] = label
+            selected.append(pick)
+            print(f"  Bucket {label}: {len(pool)} candidates → picked {pick['id']} ({pick['length']} res)")
+    elif args.targets:
         ids = [x.strip() for x in args.targets.split(",") if x.strip()]
         selected = [t for t in all_targets if t["id"] in ids]
         # Maintain the order specified by --targets

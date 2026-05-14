@@ -30,7 +30,7 @@ if __name__ == "__main__":
     hodlr_block  = int(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8].isdigit() else 128
     hodlr_min_nt = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9].isdigit() else 512
     use_nystrom  = sys.argv[10].lower() == "true" if len(sys.argv) > 10 else False
-    nystrom_samp = int(sys.argv[11]) if len(sys.argv) > 11 and sys.argv[11].isdigit() else 128
+    sampling_div = int(sys.argv[11]) if len(sys.argv) > 11 and sys.argv[11].isdigit() else 3
 
     runner_yaml = None
     for i, arg in enumerate(sys.argv[12:], start=12):
@@ -47,7 +47,7 @@ if __name__ == "__main__":
         hodlr_block=hodlr_block,
         hodlr_min_tokens=hodlr_min_nt,
         use_nystrom=use_nystrom,
-        nystrom_samples=nystrom_samp,
+        sampling_divisor=sampling_div,
     )
 
     # ── now it is safe to import openfold3 ───────────────────────────────────

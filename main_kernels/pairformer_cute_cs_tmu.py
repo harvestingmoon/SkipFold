@@ -183,7 +183,7 @@ def countsketch_unsketch(
 def nystrom_tmu_forward(
     a: torch.Tensor,              # [batch, N, N, c_hidden] — GATED projection
     b: torch.Tensor,              # [batch, N, N, c_hidden] — GATED projection
-    nystrom_samples: int,         # M: number of k-indices to sample
+    sampling_divisor: int = 3,    # M = ceil(N / divisor), adaptive to sequence length
     block_size: int = 128,
     outgoing: bool = True,
     rng_seed: int | None = None,
@@ -191,21 +191,21 @@ def nystrom_tmu_forward(
     """
     Nyström TMU — accelerates the cubic outer product by sampling spatial indices.
     
-    Instead of summing over all N k-indices (O(N³)), uniformly sample M << N
-    indices and scale by N/M. Per-layer independent resampling makes the error
-    zero-mean across blocks, preventing the systematic bias that killed
-    CountSketch channel compression.
+    Instead of summing over all N k-indices (O(N³)), sample M = ceil(N / divisor)
+    indices and scale by N/M. M adapts to sequence length — longer sequences
+    get more samples in absolute terms but the same sampling density.
     
     Math:
       Z_ij = sum_{k=1..N} A_ik * B_jk                        (exact)
       Ẑ_ij = (N/M) * sum_{k∈sample} A_ik * B_jk               (Nyström, unbiased)
       E[Ẑ] = Z,  Var ∝ (N-M)/M
     
+    Per-layer independent resampling makes error zero-mean across blocks.
     Diagonal blocks are still exact (Phase 3).
     
     Args:
         a, b: GATED projections [batch, N, N, c_hidden]
-        nystrom_samples: M, number of spatial indices to sample
+        sampling_divisor: M = max(32, ceil(N / divisor)). Default 3 → M ≈ N/3.
         block_size: Diagonal block size for exact computation
         outgoing: Direction flag
         rng_seed: Optional seed for reproducible sampling
@@ -220,7 +220,7 @@ def nystrom_tmu_forward(
     b = b.reshape(-1, N, N, c_hidden)
     batch, device, dtype = a.shape[0], a.device, a.dtype
     
-    M = min(nystrom_samples, N)
+    M = max(32, min(N, (N + sampling_divisor - 1) // sampling_divisor))
     scale = N / M  # unbiased estimator scaling
     
     # === Phase 1: Sample M spatial indices uniformly ===

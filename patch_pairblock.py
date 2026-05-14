@@ -42,7 +42,7 @@ _SKETCH_RANK = 64    # r=64 < c_hidden=128 → O(N²×64) vs exact O(N²×128) �
 _HODLR_BLOCK = 128
 _HODLR_MIN_TOKENS = 512  # HODLR only activates when N_tokens >= this
 _USE_NYSTROM = False     # spatial Nyström sampling (unbiased, no hash collisions)
-_NYSTROM_SAMPLES = 128   # number of spatial k-indices to sample (M)
+_SAMPLING_DIVISOR = 3    # M = ceil(N/divisor), adaptive to sequence length
 
 
 class _PairBlockCuteAdapter(PairformerBlockCute):
@@ -144,14 +144,14 @@ def upgrade_tmu(root: nn.Module) -> None:
                 count_hodlr_block_size=_HODLR_BLOCK,
                 count_hodlr_min_tokens=_HODLR_MIN_TOKENS,
                 use_nystrom=_USE_NYSTROM,
-                nystrom_samples=_NYSTROM_SAMPLES,
+                sampling_divisor=_SAMPLING_DIVISOR,
             ).to(next(old.parameters()).device)
             new.load_from_original(old)
             setattr(module, attr, new)
             swapped += 1
 
     if _USE_NYSTROM:
-        mode = f"V2+Nyström(M={_NYSTROM_SAMPLES})"
+        mode = f"V2+Nyström(div={_SAMPLING_DIVISOR})"
     elif _USE_COUNT_HODLR:
         mode = "V2+HODLR (CountSketch channels)"
     else:
@@ -183,20 +183,20 @@ def apply(
     hodlr_block: int = 128,
     hodlr_min_tokens: int = 512,
     use_nystrom: bool = False,
-    nystrom_samples: int = 128,
+    sampling_divisor: int = 3,
 ) -> None:
     """Phase 1: patch PairBlock for FA4 attention, and queue TMU upgrade.
 
     Must be called before any openfold3 model modules are instantiated.
     """
-    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS, _USE_NYSTROM, _NYSTROM_SAMPLES
+    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS, _USE_NYSTROM, _SAMPLING_DIVISOR
     _USE_FA4 = use_fa4
     _USE_COUNT_HODLR = use_count_hodlr
     _SKETCH_RANK = sketch_rank
     _HODLR_BLOCK = hodlr_block
     _HODLR_MIN_TOKENS = hodlr_min_tokens
     _USE_NYSTROM = use_nystrom
-    _NYSTROM_SAMPLES = nystrom_samples
+    _SAMPLING_DIVISOR = sampling_divisor
 
     import openfold3.core.model.latent.base_blocks as _bb
     import openfold3.core.model.latent.pairformer as _pf
@@ -211,7 +211,7 @@ def apply(
     _patch_inference_runner()
 
     if use_nystrom:
-        mode = f"V2+Nyström(M={nystrom_samples})"
+        mode = f"V2+Nyström(div={sampling_divisor})"
     elif use_count_hodlr:
         mode = "V2+HODLR (CountSketch channels)"
     else:
