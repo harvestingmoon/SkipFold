@@ -170,13 +170,13 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
               + (f"  Speedup: {su:.2f}x" if su else ""))
     
-    # Count-HODLR variants
+    # Nyström-HODLR variants
     if c_hidden >= 128:
         hodlr_block = 128
         hodlr_min_tokens = 0
         
-        print(f"\n[5/7] + Count-HODLR (no FA4, {'Nyström div='+str(sampling_divisor) if nystrom else 'sketch='+str(sketch_rank)})...")
-        r = _safe("count_hodlr_no_fa4", lambda: PairformerBlockCute(
+        print(f"\n[5/8] + Nyström-HODLR (no FA4, {'Nyström div='+str(sampling_divisor) if nystrom else 'sketch='+str(sketch_rank)})...")
+        r = _safe("nystrom_hodlr_no_fa4", lambda: PairformerBlockCute(
             c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
             transition_type="swiglu", transition_n=4, pair_dropout=0.0,
             fuse_projection_weights=False, inf=1e9,
@@ -187,12 +187,12 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             use_nystrom_triangle_multiplication=nystrom,
             triangle_sampling_divisor=sampling_divisor))
         if r:
-            su = _speedup("count_hodlr_no_fa4")
+            su = _speedup("nystrom_hodlr_no_fa4")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
                   + (f"  Speedup: {su:.2f}x" if su else ""))
         
-        print(f"\n[6/7] + Count-HODLR + FA4...")
-        r = _safe("count_hodlr", lambda: PairformerBlockCute(
+        print(f"\n[6/8] + Nyström-HODLR + FA4...")
+        r = _safe("nystrom_hodlr", lambda: PairformerBlockCute(
             c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
             transition_type="swiglu", transition_n=4, pair_dropout=0.0,
             fuse_projection_weights=False, inf=1e9,
@@ -203,8 +203,53 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             use_nystrom_triangle_multiplication=nystrom,
             triangle_sampling_divisor=sampling_divisor))
         if r:
-            su = _speedup("count_hodlr")
+            su = _speedup("nystrom_hodlr")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
+                  + (f"  Speedup: {su:.2f}x" if su else ""))
+
+        # ── SAD-HODLR variants ──────────────────────────────────────────
+        sad_dilation = 4
+        sad_anchor_width = 16
+        sad_layer_idx = 24  # simulate being in refinement range
+
+        print(f"\n[7/8] + SAD-HODLR d={sad_dilation} (no FA4)...")
+        sad_block_no_fa4 = _safe("sad_hodlr_no_fa4", lambda: PairformerBlockCute(
+            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+            transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+            fuse_projection_weights=False, inf=1e9,
+            use_fa4_triangle_attention=False, use_fast_triangle_multiplication=True,
+            use_cutedsl_triangle_multiplication=True,
+            use_sad_hodlr_triangle_multiplication=True,
+            triangle_sad_dilation=sad_dilation,
+            triangle_sad_anchor_width=sad_anchor_width,
+            use_count_hodlr_triangle_multiplication=True,
+            triangle_count_hodlr_block_size=hodlr_block,
+            triangle_count_hodlr_min_tokens=hodlr_min_tokens,
+            use_nystrom_triangle_multiplication=False))
+        if sad_block_no_fa4:
+            # Manually set layer index since no PairFormerStack
+            sad_block_no_fa4["output"]._bid = None  # we use the module, not output
+            su = _speedup("sad_hodlr_no_fa4")
+            print(f"  Time: {sad_block_no_fa4['mean_ms']:.2f} ± {sad_block_no_fa4['std_ms']:.2f} ms"
+                  + (f"  Speedup: {su:.2f}x" if su else ""))
+
+        print(f"\n[8/8] + SAD-HODLR + FA4...")
+        sad_block_fa4 = _safe("sad_hodlr", lambda: PairformerBlockCute(
+            c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+            transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+            fuse_projection_weights=False, inf=1e9,
+            use_fa4_triangle_attention=True, use_fast_triangle_multiplication=True,
+            use_cutedsl_triangle_multiplication=True,
+            use_sad_hodlr_triangle_multiplication=True,
+            triangle_sad_dilation=sad_dilation,
+            triangle_sad_anchor_width=sad_anchor_width,
+            use_count_hodlr_triangle_multiplication=True,
+            triangle_count_hodlr_block_size=hodlr_block,
+            triangle_count_hodlr_min_tokens=hodlr_min_tokens,
+            use_nystrom_triangle_multiplication=False))
+        if sad_block_fa4:
+            su = _speedup("sad_hodlr")
+            print(f"  Time: {sad_block_fa4['mean_ms']:.2f} ± {sad_block_fa4['std_ms']:.2f} ms"
                   + (f"  Speedup: {su:.2f}x" if su else ""))
     
     # Summary table
@@ -219,8 +264,10 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         "fa4": "+ FA4 Only",
         "fast_tmu_no_fa4": "+ FastBMM (no FA4)",
         "fast_tmu": "+ FastBMM + FA4",
-        "count_hodlr_no_fa4": "+ Count-HODLR (no FA4)",
-        "count_hodlr": "+ Count-HODLR + FA4",
+        "nystrom_hodlr_no_fa4": "+ Nyström-HODLR (no FA4)",
+        "nystrom_hodlr": "+ Nyström-HODLR + FA4",
+        "sad_hodlr_no_fa4": "+ SAD-HODLR (no FA4)",
+        "sad_hodlr": "+ SAD-HODLR + FA4",
     }
     baseline_rt = results.get("baseline", {}).get("mean_ms", None)
     for name, label in variant_names.items():
@@ -304,14 +351,13 @@ def main():
     print("\n" + "="*80)
     print("Final Summary: Speedup vs Baseline")
     print("="*80)
-    print(f"{'N':<10} {'FA4':<10} {'FastBMM':<10} {'+FA4':<10} {'CH':<10} {'CH+FA4':<10}")
-    print("-"*80)
+    print(f"{'N':<10} {'FA4':<10} {'FastBMM':<10} {'+FA4':<10} {'Nys':<10} {'Nys+FA4':<10} {'SAD':<10} {'SAD+FA4':<10}")
+    print("-"*95)
     
     for N, results in all_results:
         if not results:
             print(f"{N:<10} {'(no results)':>10}")
             continue
-        # Show raw times when baseline OOMs, speedup when available
         bl = results.get("baseline", {}).get("mean_ms", None)
         def sp(key):
             r = results.get(key)
@@ -319,7 +365,9 @@ def main():
             if bl is None: return f"{r['mean_ms']:>6.0f}ms"
             return f"{bl/r['mean_ms']:.2f}x"
         print(f"{N:<10} {sp('fa4'):>8}  {sp('fast_tmu_no_fa4'):>8}  "
-              f"{sp('fast_tmu'):>8}  {sp('count_hodlr_no_fa4'):>8}  {sp('count_hodlr'):>8}")
+              f"{sp('fast_tmu'):>8}  {sp('nystrom_hodlr_no_fa4'):>8}  "
+              f"{sp('nystrom_hodlr'):>8}  {sp('sad_hodlr_no_fa4'):>8}  "
+              f"{sp('sad_hodlr'):>8}")
     
     print("\nBenchmark complete!")
 

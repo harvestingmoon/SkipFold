@@ -243,17 +243,26 @@ def nystrom_tmu_forward(
     x_nystrom = x_nystrom * scale  # unbiased scaling
     
     # === Phase 3: Exact diagonal blocks (overwrite Nyström on diagonals) ===
+    # IMPORTANT: x[i,j] = sum_{k=0}^{N-1} a[i,k]*b[j,k].  The k-axis must
+    # span ALL N positions, not just the block [s,e).  Using a[:, s:e, s:e, :]
+    # would silently restrict k to [s,e) — missing ~(N-B)/N of the sum.
     G = (N + block_size - 1) // block_size
     diag_blocks = []
     for g in range(G):
         s_idx = g * block_size
         e_idx = min(s_idx + block_size, N)
-        a_blk = a[:, s_idx:e_idx, s_idx:e_idx, :]  # [batch, B, B, c_hidden]
-        b_blk = b[:, s_idx:e_idx, s_idx:e_idx, :]
         if outgoing:
-            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
+            # outgoing: x[i,j,d] = sum_k a[i,k,d]*b[j,k,d]  (k = dim 2)
+            # rows i in [s,e], k over all N
+            a_blk = a[:, s_idx:e_idx, :, :]  # [batch, B, N, c_hidden]
+            b_blk = b[:, s_idx:e_idx, :, :]  # [batch, B, N, c_hidden]
+            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)  # [batch, B, B, c_hidden]
         else:
-            blk = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+            # incoming: x[i,j,d] = sum_k a[k,i,d]*b[k,j,d]  (k = dim 1)
+            # cols i in [s,e], k over all N
+            a_blk = a[:, :, s_idx:e_idx, :]  # [batch, N, B, c_hidden]
+            b_blk = b[:, :, s_idx:e_idx, :]  # [batch, N, B, c_hidden]
+            blk = torch.einsum('bkid,bkjd->bijd', a_blk, b_blk)  # [batch, B, B, c_hidden]
         diag_blocks.append((s_idx, e_idx, blk))
     
     return (
@@ -328,17 +337,23 @@ def count_hodlr_tmu_forward_v2(
     z_sketched = z_sketched.reshape(batch, sketch_rank, N, N).permute(0, 2, 3, 1).contiguous()
     
     # === Phase 3: Exact diagonal blocks (exact bmm on gated a,b) ===
+    # IMPORTANT: x[i,j] = sum_{k=0}^{N-1} a[i,k]*b[j,k].  k must span ALL N,
+    # not just the block [s,e).  The square slice a[:, s:e, s:e, :] was wrong.
     G = (N + block_size - 1) // block_size
     diag_blocks = []
     for g in range(G):
         s = g * block_size
         e = min(s + block_size, N)
-        a_blk = a[:, s:e, s:e, :]  # [batch, B, B, c_hidden]
-        b_blk = b[:, s:e, s:e, :]
         if outgoing:
-            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)
+            # outgoing: k is dim 2; rows i in [s,e], k over all N
+            a_blk = a[:, s:e, :, :]  # [batch, B, N, c_hidden]
+            b_blk = b[:, s:e, :, :]  # [batch, B, N, c_hidden]
+            blk = torch.einsum('bikd,bjkd->bijd', a_blk, b_blk)  # [batch, B, B, c_hidden]
         else:
-            blk = torch.einsum('bkid,bjkd->bijd', a_blk, b_blk)
+            # incoming: k is dim 1; cols i in [s,e], k over all N
+            a_blk = a[:, :, s:e, :]  # [batch, N, B, c_hidden]
+            b_blk = b[:, :, s:e, :]  # [batch, N, B, c_hidden]
+            blk = torch.einsum('bkid,bkjd->bijd', a_blk, b_blk)  # [batch, B, B, c_hidden]
         diag_blocks.append((s, e, blk))  # blk: [batch, B, B, c_hidden]
     
     return (

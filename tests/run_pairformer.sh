@@ -21,7 +21,7 @@ BATCH="${2:-1}"
 C_HIDDEN="${3:-256}"
 SKETCH_RANK="${4:-128}"
 NYSTROM="${5:-true}"
-SAMPLING_DIVISOR="${6:-4}"
+SAMPLING_DIVISOR="${6:-5}"
 
 echo ""
 echo -e "${BLUE}====================================================================${NC}"

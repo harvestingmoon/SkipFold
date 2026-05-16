@@ -31,9 +31,12 @@ if __name__ == "__main__":
     hodlr_min_nt = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9].isdigit() else 512
     use_nystrom  = sys.argv[10].lower() == "true" if len(sys.argv) > 10 else False
     sampling_div = int(sys.argv[11]) if len(sys.argv) > 11 and sys.argv[11].isdigit() else 3
+    use_sad      = sys.argv[12].lower() == "true" if len(sys.argv) > 12 else False
+    sad_dilation = int(sys.argv[13]) if len(sys.argv) > 13 and sys.argv[13].isdigit() else 4
+    sad_anchor_w = int(sys.argv[14]) if len(sys.argv) > 14 and sys.argv[14].isdigit() else 16
 
     runner_yaml = None
-    for i, arg in enumerate(sys.argv[12:], start=12):
+    for i, arg in enumerate(sys.argv[15:], start=15):
         if arg == "--runner-yaml" and i + 1 < len(sys.argv):
             runner_yaml = sys.argv[i + 1]
             break
@@ -48,6 +51,9 @@ if __name__ == "__main__":
         hodlr_min_tokens=hodlr_min_nt,
         use_nystrom=use_nystrom,
         sampling_divisor=sampling_div,
+        use_sad_hodlr=use_sad,
+        sad_dilation=sad_dilation,
+        sad_anchor_width=sad_anchor_w,
     )
 
     # ── now it is safe to import openfold3 ───────────────────────────────────
@@ -98,3 +104,13 @@ if __name__ == "__main__":
         print(f"[profiler] Chrome trace: {trace_path}  (open in chrome://tracing)")
     else:
         predict.main(args, standalone_mode=False)
+
+    # ── report PairFormer GPU time ───────────────────────────────────────
+    import json as _json
+    pf_ms = patch_pairblock.get_pairformer_time_ms()
+    timing_dir = output_dir  # base output dir
+    os.makedirs(timing_dir, exist_ok=True)
+    timing_json = os.path.join(timing_dir, "pairformer_timing.json")
+    with open(timing_json, "w") as f:
+        _json.dump({"pairformer_cuda_time_ms": pf_ms, "pairformer_cuda_time_s": pf_ms / 1000.0}, f, indent=2)
+    print(f"[timer] PairFormer stack GPU time: {pf_ms:.1f} ms")

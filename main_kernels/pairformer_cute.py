@@ -64,6 +64,10 @@ class PairformerBlockCute(nn.Module):
         # Nyström parameters (spatial index sampling)
         use_nystrom_triangle_multiplication: bool = False,
         triangle_sampling_divisor: int = 3,
+        # SAD-HODLR parameters (shifted anchor-dilated)
+        use_sad_hodlr_triangle_multiplication: bool = False,
+        triangle_sad_dilation: int = 4,
+        triangle_sad_anchor_width: int = 16,
     ):
         super().__init__()
 
@@ -83,6 +87,9 @@ class PairformerBlockCute(nn.Module):
                 count_hodlr_min_tokens=triangle_count_hodlr_min_tokens,
                 use_nystrom=use_nystrom_triangle_multiplication,
                 sampling_divisor=triangle_sampling_divisor,
+                use_sad_hodlr=use_sad_hodlr_triangle_multiplication,
+                sad_dilation=triangle_sad_dilation,
+                sad_anchor_width=triangle_sad_anchor_width,
             )
             self.tri_mul_in = TriangularMultiplicationIncomingV2(
                 c_z,
@@ -96,6 +103,9 @@ class PairformerBlockCute(nn.Module):
                 count_hodlr_min_tokens=triangle_count_hodlr_min_tokens,
                 use_nystrom=use_nystrom_triangle_multiplication,
                 sampling_divisor=triangle_sampling_divisor,
+                use_sad_hodlr=use_sad_hodlr_triangle_multiplication,
+                sad_dilation=triangle_sad_dilation,
+                sad_anchor_width=triangle_sad_anchor_width,
             )
         elif fuse_projection_weights:
             self.tri_mul_out = FusedTriangleMultiplicationOutgoing(
@@ -266,6 +276,19 @@ class PairformerBlockCute(nn.Module):
             z = z.contiguous()
 
         return z
+
+    def set_tmu_layer_indices(self, block_idx: int, total_blocks: int) -> None:
+        """Set layer indices on both TMU modules for SAD-HODLR depth-gating.
+
+        Called by patched PairFormerStack after all blocks are constructed.
+        Each PairFormer block contains 2 TMUs: outgoing then incoming.
+        """
+        if hasattr(self, 'tri_mul_out') and hasattr(self.tri_mul_out, 'layer_idx'):
+            self.tri_mul_out.layer_idx = block_idx * 2
+            self.tri_mul_out.total_tmu_layers = total_blocks * 2
+        if hasattr(self, 'tri_mul_in') and hasattr(self.tri_mul_in, 'layer_idx'):
+            self.tri_mul_in.layer_idx = block_idx * 2 + 1
+            self.tri_mul_in.total_tmu_layers = total_blocks * 2
 
     def forward(
         self,

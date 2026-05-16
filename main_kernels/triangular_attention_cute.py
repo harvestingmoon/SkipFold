@@ -41,7 +41,7 @@ def _tensor_cache_key(tensor: torch.Tensor | None):
         tuple(tensor.stride()),
         tensor.dtype,
         tensor.device,
-        tensor._version,
+        tensor._version if hasattr(tensor, '_version') else 0,
     )
 
 

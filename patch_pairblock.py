@@ -43,6 +43,17 @@ _HODLR_BLOCK = 128
 _HODLR_MIN_TOKENS = 512  # HODLR only activates when N_tokens >= this
 _USE_NYSTROM = False     # spatial Nyström sampling (unbiased, no hash collisions)
 _SAMPLING_DIVISOR = 3    # M = ceil(N/divisor), adaptive to sequence length
+_USE_SAD_HODLR = False   # shifted anchor-dilated HODLR (deterministic, no variance)
+_SAD_DILATION = 4        # stride period for SAD-HODLR
+_SAD_ANCHOR_WIDTH = 16   # chain-boundary anchor width
+_PAIRFORMER_CUDA_TIME_MS = 0.0  # accumulated GPU time across PairFormerStack calls
+
+def get_pairformer_time_ms() -> float:
+    return _PAIRFORMER_CUDA_TIME_MS
+
+def reset_pairformer_time() -> None:
+    global _PAIRFORMER_CUDA_TIME_MS
+    _PAIRFORMER_CUDA_TIME_MS = 0.0
 
 
 class _PairBlockCuteAdapter(PairformerBlockCute):
@@ -124,10 +135,10 @@ def upgrade_tmu(root: nn.Module) -> None:
             continue
         c_z = module.tri_mul_out.c_z
         c_hidden = module.tri_mul_out.c_hidden
-        # If sketch_rank >= c_hidden, no compression is possible — use exact V2
-        use_hodlr_this = _USE_COUNT_HODLR and (c_hidden > _SKETCH_RANK)
-        if _USE_COUNT_HODLR and c_hidden <= _SKETCH_RANK:
-            skipped += 1  # no compression, using V2 exact (not skipped, just exact)
+        # Nyström works regardless of c_hidden vs sketch_rank (spatial, not channel).
+        use_hodlr_this = _USE_COUNT_HODLR or _USE_SAD_HODLR  # SAD-HODLR needs HODLR infra
+        use_nystrom_this = _USE_NYSTROM
+        use_sad_this = _USE_SAD_HODLR
 
         for attr, cls, seed_offset in [
             ("tri_mul_out", TriangularMultiplicationOutgoingV2, 0),
@@ -143,14 +154,19 @@ def upgrade_tmu(root: nn.Module) -> None:
                 sketch_seed=42 + seed_offset,
                 count_hodlr_block_size=_HODLR_BLOCK,
                 count_hodlr_min_tokens=_HODLR_MIN_TOKENS,
-                use_nystrom=_USE_NYSTROM,
+                use_nystrom=use_nystrom_this,
                 sampling_divisor=_SAMPLING_DIVISOR,
+                use_sad_hodlr=use_sad_this,
+                sad_dilation=_SAD_DILATION,
+                sad_anchor_width=_SAD_ANCHOR_WIDTH,
             ).to(next(old.parameters()).device)
             new.load_from_original(old)
             setattr(module, attr, new)
             swapped += 1
 
-    if _USE_NYSTROM:
+    if _USE_SAD_HODLR:
+        mode = f"V2+SAD-HODLR(d={_SAD_DILATION})"
+    elif _USE_NYSTROM:
         mode = f"V2+Nyström(div={_SAMPLING_DIVISOR})"
     elif _USE_COUNT_HODLR:
         mode = "V2+HODLR (CountSketch channels)"
@@ -164,7 +180,8 @@ def upgrade_tmu(root: nn.Module) -> None:
 
 
 def _patch_inference_runner() -> None:
-    """Wrap InferenceExperimentRunner.setup to call upgrade_tmu after load."""
+    """Wrap InferenceExperimentRunner.setup to call upgrade_tmu after load,
+    and patch PairFormerStack.forward with CUDA event timing."""
     from openfold3.entry_points.experiment_runner import InferenceExperimentRunner
 
     _orig_setup = InferenceExperimentRunner.setup
@@ -175,6 +192,46 @@ def _patch_inference_runner() -> None:
 
     InferenceExperimentRunner.setup = _patched_setup
 
+    # ── patch PairFormerStack.forward for GPU timing ────────────────────
+    import torch
+    from openfold3.core.model.latent.pairformer import PairFormerStack as _PFS
+    _orig_pfs_forward = _PFS.forward
+
+    def _timed_pfs_forward(self, s, z, single_mask, pair_mask, *args, **kwargs):
+        start = torch.cuda.Event(enable_timing=True)
+        end   = torch.cuda.Event(enable_timing=True)
+        start.record()
+        s, z = _orig_pfs_forward(self, s, z, single_mask, pair_mask, *args, **kwargs)
+        end.record()
+        torch.cuda.synchronize()
+        global _PAIRFORMER_CUDA_TIME_MS
+        _PAIRFORMER_CUDA_TIME_MS += start.elapsed_time(end)
+        return s, z
+
+    _PFS.forward = _timed_pfs_forward
+
+
+def _patch_pairformer_stack_init() -> None:
+    """Monkey-patch PairFormerStack.__init__ to set TMU layer indices after construction.
+
+    After the original __init__ creates all PairFormer blocks, we iterate
+    over self.blocks and call set_tmu_layer_indices() on each block so the
+    SAD-HODLR TMUs know their position in the stack for depth-gating and
+    stride offset cycling.
+    """
+    import openfold3.core.model.latent.pairformer as _pf
+
+    _original_pfs_init = _pf.PairFormerStack.__init__
+
+    def _patched_pfs_init(self, *args, **kwargs):
+        _original_pfs_init(self, *args, **kwargs)
+        total = len(self.blocks)
+        for i, block in enumerate(self.blocks):
+            if hasattr(block, 'set_tmu_layer_indices'):
+                block.set_tmu_layer_indices(block_idx=i, total_blocks=total)
+
+    _pf.PairFormerStack.__init__ = _patched_pfs_init
+
 
 def apply(
     use_fa4: bool = True,
@@ -184,12 +241,17 @@ def apply(
     hodlr_min_tokens: int = 512,
     use_nystrom: bool = False,
     sampling_divisor: int = 3,
+    use_sad_hodlr: bool = False,
+    sad_dilation: int = 4,
+    sad_anchor_width: int = 16,
 ) -> None:
     """Phase 1: patch PairBlock for FA4 attention, and queue TMU upgrade.
 
     Must be called before any openfold3 model modules are instantiated.
     """
-    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS, _USE_NYSTROM, _SAMPLING_DIVISOR
+    global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS
+    global _USE_NYSTROM, _SAMPLING_DIVISOR
+    global _USE_SAD_HODLR, _SAD_DILATION, _SAD_ANCHOR_WIDTH
     _USE_FA4 = use_fa4
     _USE_COUNT_HODLR = use_count_hodlr
     _SKETCH_RANK = sketch_rank
@@ -197,6 +259,9 @@ def apply(
     _HODLR_MIN_TOKENS = hodlr_min_tokens
     _USE_NYSTROM = use_nystrom
     _SAMPLING_DIVISOR = sampling_divisor
+    _USE_SAD_HODLR = use_sad_hodlr
+    _SAD_DILATION = sad_dilation
+    _SAD_ANCHOR_WIDTH = sad_anchor_width
 
     import openfold3.core.model.latent.base_blocks as _bb
     import openfold3.core.model.latent.pairformer as _pf
@@ -210,7 +275,13 @@ def apply(
 
     _patch_inference_runner()
 
-    if use_nystrom:
+    # ── Patch PairFormerStack.__init__ to auto-set TMU layer indices ────
+    if use_sad_hodlr:
+        _patch_pairformer_stack_init()
+
+    if use_sad_hodlr:
+        mode = f"V2+SAD-HODLR(d={sad_dilation}, anchors={sad_anchor_width})"
+    elif use_nystrom:
         mode = f"V2+Nyström(div={sampling_divisor})"
     elif use_count_hodlr:
         mode = "V2+HODLR (CountSketch channels)"

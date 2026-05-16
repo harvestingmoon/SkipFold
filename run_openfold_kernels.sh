@@ -12,6 +12,16 @@
 #   OF3_USE_HODLR=true bash run_openfold_kernels.sh query.json
 #   OF3_MSA_SERVER=false OF3_RUNNER_YAML=my.yml bash run_openfold_kernels.sh query.json
 # ============================================================================
+
+
+# to test for FA4 + Nystrom div
+
+# OF3_USE_FA4=true OF3_USE_HODLR=true OF3_USE_NYSTROM=true \
+#   OF3_SKETCH_RANK=128 OF3_SAMPLING_DIVISOR=4 \
+#   OF3_MSA_SERVER=false OF3_OUTPUT="${PWD}/speed_1263_nystrom" \
+#   bash run_openfold_kernels.sh casp16_timed/queries/T0257.json 2>&1 | grep -E "timer|PairFormer"
+
+
 set -euo pipefail
 
 GREEN='\033[0;32m'; BLUE='\033[0;34m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
@@ -43,6 +53,9 @@ OF3_HODLR_BLOCK="${OF3_HODLR_BLOCK:-128}"
 OF3_HODLR_MIN_TOKENS="${OF3_HODLR_MIN_TOKENS:-512}"
 OF3_USE_NYSTROM="${OF3_USE_NYSTROM:-false}"
 OF3_SAMPLING_DIVISOR="${OF3_SAMPLING_DIVISOR:-3}"
+OF3_USE_SAD_HODLR="${OF3_USE_SAD_HODLR:-false}"
+OF3_SAD_DILATION="${OF3_SAD_DILATION:-4}"
+OF3_SAD_ANCHOR_WIDTH="${OF3_SAD_ANCHOR_WIDTH:-16}"
 OF3_MSA_SERVER="${OF3_MSA_SERVER:-true}"
 OF3_RUNNER_YAML="${OF3_RUNNER_YAML:-}"
 OF3_PROFILE="${OF3_PROFILE:-false}"
@@ -120,6 +133,9 @@ echo -e "  HODLR blk: ${YELLOW}${OF3_HODLR_BLOCK}${NC}"
 echo -e "  HODLR thr: ${YELLOW}${OF3_HODLR_MIN_TOKENS}${NC}"
 echo -e "  Nyström  : ${YELLOW}${OF3_USE_NYSTROM}${NC}"
 echo -e "  NystDiv  : ${YELLOW}${OF3_SAMPLING_DIVISOR}${NC}"
+echo -e "  SAD-HODLR: ${YELLOW}${OF3_USE_SAD_HODLR}${NC}"
+echo -e "  SAD-Dil  : ${YELLOW}${OF3_SAD_DILATION}${NC}"
+echo -e "  SAD-Anc  : ${YELLOW}${OF3_SAD_ANCHOR_WIDTH}${NC}"
 echo -e "  MSA srv : ${YELLOW}${OF3_MSA_SERVER}${NC}"
 echo -e "  Profile : ${YELLOW}${OF3_PROFILE}${NC}"
 [[ -n "$OF3_RUNNER_YAML" ]] && echo -e "  YAML    : ${YELLOW}${OF3_RUNNER_YAML}${NC}"
@@ -141,6 +157,7 @@ $PYTHON "${SCRIPT_DIR}/_run_entry.py" \
     "$OF3_USE_FA4" "$OF3_USE_HODLR" "$OF3_MSA_SERVER" \
     "$OF3_SKETCH_RANK" "$OF3_HODLR_BLOCK" "$OF3_HODLR_MIN_TOKENS" \
     "$OF3_USE_NYSTROM" "$OF3_SAMPLING_DIVISOR" \
+    "$OF3_USE_SAD_HODLR" "$OF3_SAD_DILATION" "$OF3_SAD_ANCHOR_WIDTH" \
     ${RUNNER_YAML_ARG} "$@"
 
 echo ""

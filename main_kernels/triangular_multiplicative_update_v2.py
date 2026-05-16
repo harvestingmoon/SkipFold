@@ -165,6 +165,12 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		# Nyström parameters (spatial index sampling)
 		use_nystrom: bool = False,
 		sampling_divisor: int = 3,
+		# SAD-HODLR parameters (shifted anchor-dilated)
+		use_sad_hodlr: bool = False,
+		sad_dilation: int = 4,
+		sad_anchor_width: int = 16,
+		layer_idx: int = -1,
+		total_tmu_layers: int = 0,
 	):
 		super().__init__()
 		self.c_z = c_z
@@ -179,6 +185,11 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		self.sampling_divisor = sampling_divisor
 		self.count_hodlr_block_size = count_hodlr_block_size
 		self.count_hodlr_min_tokens = count_hodlr_min_tokens
+		self.use_sad_hodlr = use_sad_hodlr
+		self.sad_dilation = sad_dilation
+		self.sad_anchor_width = sad_anchor_width
+		self.layer_idx = layer_idx
+		self.total_tmu_layers = total_tmu_layers
 		self.last_combine_backend = "uninitialized"
 
 		if self.use_prepacked_bmm and not self.use_bmm:
@@ -204,6 +215,10 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			# Output normalization and projection for sketched dimensions
 			self.layer_norm_out = LayerNorm(self.sketch_rank)
 			self.layer_norm_out_exact = LayerNorm(self.c_hidden)  # fallback when N < min_tokens
+		elif self.use_sad_hodlr:
+			# SAD-HODLR: always uses c_hidden-dimensional output (no sketch)
+			self.layer_norm_out = LayerNorm(self.c_hidden)
+			self.layer_norm_out_exact = self.layer_norm_out  # same LN, no separate fallback
 		else:
 			self.layer_norm_out = LayerNorm(self.c_hidden)
 			self.layer_norm_out_exact = None
@@ -227,6 +242,10 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			self.linear_z = Linear(self.sketch_rank, self.c_z, **linear_init_params.linear_z)
 			# Exact fallback path (N < min_tokens): project from c_hidden → c_z
 			self.linear_z_exact = Linear(self.c_hidden, self.c_z, **linear_init_params.linear_z)
+		elif self.use_sad_hodlr:
+			# SAD-HODLR: always project from c_hidden → c_z (no sketch rank)
+			self.linear_z = Linear(self.c_hidden, self.c_z, **linear_init_params.linear_z)
+			self.linear_z_exact = self.linear_z  # same linear, no separate fallback
 		else:
 			self.linear_z = Linear(self.c_hidden, self.c_z, **linear_init_params.linear_z)
 			self.linear_z_exact = None
@@ -512,11 +531,44 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		mask = mask.unsqueeze(-1)
 
 		z_norm = self.layer_norm_in(z)
-
-		# === Count-HODLR Fast Path (V2: sketches GATED activations) ===
-		# Only activate for sequences long enough for the approximation to be valid.
 		N_seq = z.shape[-2]
-		if self.use_count_hodlr and N_seq >= self.count_hodlr_min_tokens:
+
+		# === SAD-HODLR Fast Path (shifted anchor-dilated, no pooling/random) ===
+		if self.use_sad_hodlr and N_seq >= self.count_hodlr_min_tokens:
+			ab = self.sigmoid(self.linear_ab_g(z_norm))
+			ab = ab * self.linear_ab_p(z_norm)
+			ab = ab * mask
+			a, b = torch.chunk(ab, 2, dim=-1)  # each: [*, N, N, c_hidden] — GATED
+
+			from sad_hodlr_tmu import sad_hodlr_tmu_forward
+
+			result = sad_hodlr_tmu_forward(
+				a, b,
+				layer_idx=self.layer_idx,
+				dilation=self.sad_dilation,
+				anchor_width=self.sad_anchor_width,
+				block_size=self.count_hodlr_block_size,
+				outgoing=self.outgoing,
+				total_tmu_layers=self.total_tmu_layers,
+			)
+
+			if result is not None:
+				# SAD-HODLR accepted (we're in refinement range, or standalone mode)
+				self.last_combine_backend = f"sad-hodlr-d{self.sad_dilation}"
+				x_sad, diag_blocks = result
+				# Splice exact diagonal blocks
+				for s, e, blk in diag_blocks:
+					x_sad[..., s:e, s:e, :] = blk
+				# Output projection with checkpoint weights
+				x = self.layer_norm_out_exact(x_sad)
+				x = self.linear_z_exact(x)
+				g = self.sigmoid(self.linear_g(z_norm))
+				return x * g
+			# else: depth-gating said "use exact" — fall through to standard path
+
+		# === Count-HODLR / Nyström Fast Path ===
+		# Only activate for sequences long enough for the approximation to be valid.
+		if (self.use_count_hodlr or self.use_nystrom) and N_seq >= self.count_hodlr_min_tokens:
 			# Compute GATED projections (gate + projection applied BEFORE sketching)
 			ab = self.sigmoid(self.linear_ab_g(z_norm))
 			ab = ab * self.linear_ab_p(z_norm)

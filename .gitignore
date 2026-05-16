@@ -13,5 +13,12 @@ casp16/
 casp16_ablation/
 casp16_ablation_v2/
 casp16_nystrom_ablation/
+casp16_metrics_test/
+casp16_sad_test/
 check_r64/
+all_queries/
+timer_test/
+profile_baseline/
+speed.txt
+RESULTS.txt
 
