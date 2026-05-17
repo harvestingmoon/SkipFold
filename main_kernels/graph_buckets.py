@@ -246,6 +246,106 @@ class GraphBucketManager:
             output_is_tuple=False,
         )
 
+    def capture_for_pairformer_superblock(
+        self,
+        bucket_N,
+        blocks: List[nn.Module],
+        c_s: int,
+        c_z: int,
+        batch_size: int = 1,
+        dtype: torch.dtype = torch.bfloat16,
+        warmup_iters: int = 3,
+        inplace_safe: bool = False,
+        _mask_trans: bool = True,
+    ) -> None:
+        """Capture K consecutive PairFormerBlocks as one CUDA Graph.
+
+        Unlike ``capture_for_pairformer_block`` which captures only the inner
+        pair stack (``PairBlock``), this method captures the **full**
+        ``PairFormerBlock.forward`` including the single-stream attention and
+        transition operations.  Multiple blocks are composed into a single
+        graph, reducing the number of private CUDA memory pools from 48
+        (one per block) to 48 / K (one per superblock).
+
+        Args:
+            bucket_N:
+                Padded sequence length for the bucket.  Also used as the
+                dictionary key in ``self._entries`` (can be a tuple).
+            blocks:
+                List of K consecutive ``PairFormerBlock`` modules.
+            c_s:
+                Single channel dimension.
+            c_z:
+                Pair channel dimension.
+            batch_size:
+                Batch size for example inputs (default 1).
+            dtype:
+                Data type for example inputs.
+            warmup_iters:
+                Warm-up iterations before capture.
+            inplace_safe:
+                Whether inplace ops are permitted (default False).
+            _mask_trans:
+                Whether transition outputs are masked (default True).
+        """
+        if bucket_N in self._entries:
+            return  # already captured
+
+        # Extract the actual sequence length from the bucket key.
+        # The key may be a tuple (N, start, end) when capturing superblocks.
+        if isinstance(bucket_N, tuple):
+            actual_N = bucket_N[0]
+        else:
+            actual_N = bucket_N
+
+        device = next(blocks[0].parameters()).device
+
+        s = torch.randn(batch_size, actual_N, c_s, device=device, dtype=dtype) * 0.1
+        z = torch.randn(batch_size, actual_N, actual_N, c_z, device=device, dtype=dtype) * 0.1
+        single_mask = torch.ones(batch_size, actual_N, device=device, dtype=dtype)
+        pair_mask = torch.ones(batch_size, actual_N, actual_N, device=device, dtype=dtype)
+
+        def _superblock_forward(s, z, single_mask, pair_mask):
+            for block in blocks:
+                s, z = block(
+                    s=s,
+                    z=z,
+                    single_mask=single_mask,
+                    pair_mask=pair_mask,
+                    inplace_safe=inplace_safe,
+                    _mask_trans=_mask_trans,
+                )
+            return s, z
+
+        self.capture_for_module(
+            bucket_N=bucket_N,
+            forward_fn=_superblock_forward,
+            example_kwargs={
+                "s": s,
+                "z": z,
+                "single_mask": single_mask,
+                "pair_mask": pair_mask,
+            },
+            warmup_iters=warmup_iters,
+            output_is_tuple=True,
+        )
+
+    # ── pool memory instrumentation ──────────────────────────────────────
+
+    def pool_bytes(self, bucket_N) -> int:
+        """Return the private-pool size (bytes) for one captured entry."""
+        entry = self._entries.get(bucket_N)
+        if entry is None:
+            return 0
+        try:
+            return entry.graph.pool().bytes()
+        except (AttributeError, RuntimeError):
+            return 0
+
+    def total_pool_bytes(self) -> int:
+        """Sum of private-pool sizes across all captured entries."""
+        return sum(self.pool_bytes(k) for k in self._entries)
+
     # ── replay ───────────────────────────────────────────────────────────────
 
     def copy_inputs(self, bucket_N: int, **tensors: torch.Tensor) -> None:

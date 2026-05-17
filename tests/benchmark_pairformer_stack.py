@@ -60,6 +60,15 @@ VARIANTS = {
         "use_fa4": True,
         "use_cueq": True,
         "use_graph": True,
+        "graph_mode": "per-block",
+    },
+    "fa4_cueq_superblock": {
+        "label": "+ FA4 + cuEquivariance + SuperblockGraph",
+        "use_patch": True,
+        "use_fa4": True,
+        "use_cueq": True,
+        "use_graph": True,
+        "graph_mode": "superblock",
     },
 }
 
@@ -121,6 +130,10 @@ def _worker_cmd(args: argparse.Namespace, variant: str, seq_len: int) -> list[st
         str(args.graph_min_tokens),
         "--graph-max-tokens",
         str(args.graph_max_tokens),
+        "--graph-mode",
+        args.graph_mode,
+        "--superblock-size",
+        str(args.superblock_size),
     ]
 
 
@@ -150,8 +163,9 @@ def _run_worker(args: argparse.Namespace, variant: str, seq_len: int) -> dict:
             "hot_ms": None,
             "amortized_ms": None,
             "peak_memory_mb": None,
-            "graph_requested": bool(VARIANTS[variant]["use_graph"]),
+            "graph_requested": bool(VARIANTS[variant].get("use_graph", False)),
             "graph_expected_active": None,
+            "graph_mode": VARIANTS[variant].get("graph_mode", "per-block"),
             "graph_min_tokens": None,
             "graph_max_tokens": None,
             "has_nan": False,
@@ -251,10 +265,11 @@ def _print_summary_for_n(seq_len: int, rows: list[dict]) -> None:
     if graph_rows:
         graph_row = graph_rows[0]
         graph_state = graph_row.get("graph_expected_active")
+        graph_mode_label = graph_row.get("graph_mode", "per-block")
         if graph_state is True:
-            state = "active"
+            state = f"active ({graph_mode_label})"
         elif graph_state is False:
-            state = "fallback"
+            state = f"fallback ({graph_mode_label})"
         else:
             state = graph_row.get("status", "requested")
         print("-" * 104)
@@ -279,7 +294,8 @@ def main_driver(args: argparse.Namespace) -> None:
         f"N: {args.seq_lengths}  batch: {args.batch}  blocks: {args.no_blocks}  "
         f"dtype: {args.dtype}  hot iters: {args.iters}  amortize-over: {args.amortize_over}"
     )
-    print(f"Graph range: {args.graph_min_tokens}..{args.graph_max_tokens}")
+    print(f"Graph mode: {args.graph_mode}  range: {args.graph_min_tokens}..{args.graph_max_tokens}  "
+          f"superblock_size: {args.superblock_size}")
     print(f"Variants: {', '.join(variants)}")
     print()
 
@@ -339,6 +355,8 @@ def main_worker(args: argparse.Namespace) -> None:
     if variant["use_patch"]:
         import patch_pairblock
 
+        # Determine graph mode: variant setting takes priority over CLI default
+        _gm = variant.get("graph_mode", args.graph_mode)
         patch_pairblock.apply(
             use_fa4=variant["use_fa4"],
             use_count_hodlr=False,
@@ -349,6 +367,8 @@ def main_worker(args: argparse.Namespace) -> None:
             graph_bucket_sizes=(args.seq_len,),
             graph_min_tokens=args.graph_min_tokens,
             graph_max_tokens=args.graph_max_tokens,
+            graph_mode=_gm,
+            superblock_size=args.superblock_size,
             use_cueq=variant["use_cueq"],
         )
 
@@ -379,6 +399,7 @@ def main_worker(args: argparse.Namespace) -> None:
 
         graph_min = getattr(patch_pairblock, "_GRAPH_MIN_TOKENS", 0)
         graph_max = getattr(patch_pairblock, "_GRAPH_MAX_TOKENS", -1)
+        graph_mode_actual = getattr(patch_pairblock, "_GRAPH_MODE", "none")
     else:
         from openfold3.core.model.latent.pairformer import PairFormerStack
 
@@ -403,6 +424,7 @@ def main_worker(args: argparse.Namespace) -> None:
         ).to(args.device).eval()
         graph_min = 0
         graph_max = -1
+        graph_mode_actual = "none"
 
     s = torch.randn(args.batch, args.seq_len, args.c_s, device=args.device, dtype=dtype) * 0.1
     z = torch.randn(args.batch, args.seq_len, args.seq_len, args.c_z, device=args.device, dtype=dtype) * 0.1
@@ -424,7 +446,14 @@ def main_worker(args: argparse.Namespace) -> None:
     peak_memory_mb = torch.cuda.max_memory_allocated() / (1024 ** 2)
     hot_ms = sum(hot_times) / max(len(hot_times), 1)
     amortized_ms = (cold_ms + hot_ms * max(args.amortize_over - 1, 0)) / max(args.amortize_over, 1)
-    graph_expected_active = bool(variant["use_graph"] and graph_min <= args.seq_len <= graph_max)
+    # graph is active if: requested AND (superblock mode OR N in per-block range)
+    graph_expected_active = bool(
+        variant["use_graph"]
+        and (
+            graph_mode_actual == "superblock"
+            or (graph_min <= args.seq_len <= graph_max)
+        )
+    )
 
     result = {
         "variant": args.variant,
@@ -436,6 +465,7 @@ def main_worker(args: argparse.Namespace) -> None:
         "peak_memory_mb": peak_memory_mb,
         "graph_requested": bool(variant["use_graph"]),
         "graph_expected_active": graph_expected_active,
+        "graph_mode": graph_mode_actual,
         "graph_min_tokens": graph_min,
         "graph_max_tokens": graph_max,
         "has_nan": bool(cold_has_nan or hot_has_nan),
@@ -459,6 +489,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Min tokens for CUDA Graph capture (default: 128)")
     parser.add_argument("--graph-max-tokens", type=int, default=384,
                         help="Max tokens for CUDA Graph capture (default: 384)")
+    parser.add_argument("--graph-mode", type=str, default="per-block",
+                        choices=["none", "per-block", "superblock"],
+                        help="Graph capture mode (default: per-block)")
+    parser.add_argument("--superblock-size", type=int, default=4,
+                        help="Number of blocks per superblock graph (default: 4)")
     parser.add_argument("--c-s", type=int, default=384,
                         help="Single channel dimension (AF3 default: 384)")
     parser.add_argument("--c-z", type=int, default=128,

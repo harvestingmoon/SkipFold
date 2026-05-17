@@ -51,6 +51,8 @@ _USE_GRAPH_BUCKETS = False   # CUDA Graph bucketing for Pairformer blocks
 _GRAPH_BUCKET_SIZES = (512, 1024, 2048, 4096)  # default bucket sizes
 _USE_CUEQ = False            # cuEquivariance exact fused TMU backend
 _PAIRFORMER_CUDA_TIME_MS = 0.0  # accumulated GPU time across PairFormerStack calls
+_GRAPH_MODE = "per-block"       # "none" | "per-block" | "superblock"
+_SUPERBLOCK_SIZE = 4            # K blocks per superblock graph
 
 def get_pairformer_time_ms() -> float:
     return _PAIRFORMER_CUDA_TIME_MS
@@ -389,6 +391,123 @@ def _patch_pairformer_stack_for_graph_buckets() -> None:
           f"(range: {_GRAPH_MIN_TOKENS}–{_GRAPH_MAX_TOKENS} tokens)")
 
 
+def _patch_pairformer_stack_for_superblock_graph(superblock_size: int = 4) -> None:
+    """Patch PairFormerStack.forward with superblock CUDA Graph execution.
+
+    Unlike the per-block path which patches each ``PairformerBlockCute.forward``
+    individually, this patches the **entire** ``PairFormerStack.forward`` so
+    that groups of K consecutive ``PairFormerBlock`` calls are captured as a
+    single CUDA Graph.  This reduces the number of private CUDA memory pools
+    from 48 (per-block) to 48 / K (superblock), directly addressing the
+    allocator-fragmentation pathology observed at N ≥ 1024.
+
+    The patched forward handles:
+      - bucket routing + padding / unpadding
+      - first-call capture of each superblock
+      - replay on subsequent calls
+      - built-in CUDA event timing (accumulated into ``_PAIRFORMER_CUDA_TIME_MS``)
+    """
+    global _GRAPH_MGR
+    import torch
+    try:
+        from graph_buckets import pad_single_to_bucket, pad_to_bucket
+    except ImportError:
+        print("[openfoldkernels] graph_buckets helpers not importable, "
+              "superblock graph DISABLED")
+        return
+
+    from openfold3.core.model.latent.pairformer import PairFormerStack as _PFS
+
+    _orig_pfs_forward = _PFS.forward  # captured before we replace it
+
+    def _superblock_pfs_forward(self, s, z, single_mask, pair_mask, *args, **kwargs):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+
+        N = int(z.shape[-2])
+        total_blocks = len(self.blocks)
+
+        # ── Bucket routing + padding ───────────────────────────────
+        if _GRAPH_MGR is not None:
+            bucket_N = _GRAPH_MGR.route(N)
+        else:
+            bucket_N = N
+
+        if bucket_N > N:
+            s, single_mask_padded = pad_single_to_bucket(s, single_mask, bucket_N)
+            z, pair_mask_padded = pad_to_bucket(z, single_mask, bucket_N)
+        else:
+            single_mask_padded = single_mask
+            pair_mask_padded = pair_mask
+
+        # ── Execute in superblocks ──────────────────────────────────
+        for start_idx in range(0, total_blocks, superblock_size):
+            end_idx = min(start_idx + superblock_size, total_blocks)
+            key = (bucket_N, start_idx, end_idx)
+
+            # Replay if already captured ──────────────────────
+            if _GRAPH_MGR is not None and _GRAPH_MGR.has_bucket(key):
+                s, z = _GRAPH_MGR.replay(
+                    key,
+                    s=s,
+                    z=z,
+                    single_mask=single_mask_padded,
+                    pair_mask=pair_mask_padded,
+                )
+                continue
+
+            # Eager execution ──────────────────────────────────
+            super_blocks = self.blocks[start_idx:end_idx]
+            for block in super_blocks:
+                s, z = block(
+                    s=s,
+                    z=z,
+                    single_mask=single_mask_padded,
+                    pair_mask=pair_mask_padded,
+                )
+
+            # Capture graph on first pass ──────────────────────
+            if _GRAPH_MGR is not None and not _GRAPH_MGR.has_bucket(key):
+                try:
+                    _GRAPH_MGR.capture_for_pairformer_superblock(
+                        bucket_N=key,
+                        blocks=list(super_blocks),
+                        c_s=int(s.shape[-1]),
+                        c_z=int(z.shape[-1]),
+                    )
+                    # Quick test-replay to validate the capture
+                    _GRAPH_MGR.replay(
+                        key,
+                        s=s.clone(),
+                        z=z.clone(),
+                        single_mask=single_mask_padded.clone(),
+                        pair_mask=pair_mask_padded.clone(),
+                    )
+                    torch.cuda.synchronize()
+                except (RuntimeError, torch.OutOfMemoryError):
+                    _GRAPH_MGR._entries.pop(key, None)
+                    torch.cuda.empty_cache()
+
+        # ── Unpad outputs ─────────────────────────────────────────
+        if bucket_N > N:
+            s = s[..., :N, :]
+            z = z[..., :N, :N, :]
+
+        end.record()
+        torch.cuda.synchronize()
+        global _PAIRFORMER_CUDA_TIME_MS
+        _PAIRFORMER_CUDA_TIME_MS += start.elapsed_time(end)
+
+        return s, z
+
+    _PFS.forward = _superblock_pfs_forward
+
+    print(f"[openfoldkernels] Superblock CUDA Graph capture ENABLED "
+          f"(size={superblock_size}, "
+          f"buckets={_GRAPH_MGR.buckets if _GRAPH_MGR else 'none'})")
+
+
 def _patch_pairformer_block_for_fp8() -> None:
     """Monkey-patch openfold3 transition layers to use FP8 GEMMs in-place.
 
@@ -498,17 +617,31 @@ def apply(
     graph_bucket_sizes: tuple = (512, 1024, 2048, 4096),
     graph_min_tokens: int = 128,
     graph_max_tokens: int = 384,
+    graph_mode: str = "per-block",
+    superblock_size: int = 4,
     use_cueq: bool = False,
 ) -> None:
     """Phase 1: patch PairBlock for FA4 attention, and queue TMU upgrade.
 
     Must be called before any openfold3 model modules are instantiated.
+
+    Args:
+        graph_mode:
+            ``"none"`` — no graph capture.
+            ``"per-block"`` — capture one graph per PairformerBlockCute
+            (48 graphs).  Best for N ≤ 384.
+            ``"superblock"`` — capture K consecutive PairFormerBlocks as
+            one graph (48 / K graphs).  Reduces private-pool count for
+            larger N.  Requires ``superblock_size``.
+        superblock_size:
+            Number of PairFormerBlocks per superblock graph (default 4).
     """
     global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS
     global _USE_NYSTROM, _SAMPLING_DIVISOR
     global _USE_SAD_HODLR, _SAD_DILATION, _SAD_ANCHOR_WIDTH
     global _USE_FP8_TRANSITION, _USE_GRAPH_BUCKETS, _GRAPH_BUCKET_SIZES
     global _GRAPH_MIN_TOKENS, _GRAPH_MAX_TOKENS
+    global _GRAPH_MODE, _SUPERBLOCK_SIZE
     global _USE_CUEQ
     _USE_FA4 = use_fa4
     _USE_COUNT_HODLR = use_count_hodlr
@@ -525,6 +658,8 @@ def apply(
     _GRAPH_BUCKET_SIZES = graph_bucket_sizes
     _GRAPH_MIN_TOKENS = graph_min_tokens
     _GRAPH_MAX_TOKENS = graph_max_tokens
+    _GRAPH_MODE = graph_mode
+    _SUPERBLOCK_SIZE = superblock_size
     _USE_CUEQ = use_cueq
 
     # ── Initialize precision policy ──────────────────────────────────────
@@ -549,16 +684,19 @@ def apply(
 
     # ── Initialize GraphBucketManager ────────────────────────────────────
     global _GRAPH_MGR
-    if use_graph_buckets:
+    graph_active = use_graph_buckets and (graph_mode != "none")
+    if graph_active:
         try:
             from graph_buckets import GraphBucketManager
             _GRAPH_MGR = GraphBucketManager(buckets=list(graph_bucket_sizes))
             print(f"[openfoldkernels] GraphBucketManager initialized: "
                   f"buckets={_GRAPH_MGR.buckets}")
         except ImportError:
-            _USE_GRAPH_BUCKETS = False
             _GRAPH_MGR = None
+            graph_active = False
             print("[openfoldkernels] graph_buckets not importable, graph bucketing DISABLED")
+    else:
+        _GRAPH_MGR = None
 
     import openfold3.core.model.latent.base_blocks as _bb
     import openfold3.core.model.latent.pairformer as _pf
@@ -572,11 +710,15 @@ def apply(
 
     _patch_inference_runner()
 
-    # ── Full-stack CUDA Graph capture (all 48 blocks) ───
-    # Placed AFTER _patch_inference_runner so it replaces the timer patch
-    # with a graph-enabled forward that also does wall-clock timing.
-    if use_graph_buckets and _GRAPH_MGR is not None:
-        _patch_pairformer_stack_for_graph_buckets()
+    # ── CUDA Graph capture — dispatch on graph_mode ──────────────────────
+    # Placed AFTER _patch_inference_runner so graph forwards replace the
+    # timer-patched PairFormerStack.forward when they own timing.
+    if graph_active and _GRAPH_MGR is not None:
+        if graph_mode == "superblock":
+            _patch_pairformer_stack_for_superblock_graph(superblock_size)
+        elif graph_mode == "per-block":
+            _patch_pairformer_stack_for_graph_buckets()
+        # graph_mode == "none": manager exists but no capture (e.g. pool queries)
 
     # ── Patch PairFormerStack.__init__ to auto-set TMU layer indices ────
     if use_sad_hodlr:
@@ -596,9 +738,12 @@ def apply(
         mode = "V2 (exact BMM)"
     fp8_str = "+FP8-transition" if use_fp8_transition else ""
     cueq_str = "+cuEquivariance" if use_cueq else ""
-    graph_str = "+GraphBuckets" if use_graph_buckets else ""
-    if use_graph_buckets:
-        graph_str += f"(N={graph_min_tokens}..{graph_max_tokens})"
+    graph_str = ""
+    if graph_active and _GRAPH_MGR is not None:
+        if graph_mode == "superblock":
+            graph_str = f"+SuperblockGraph(K={superblock_size})"
+        else:
+            graph_str = f"+GraphBuckets(N={graph_min_tokens}..{graph_max_tokens})"
     print(
         f"[openfoldkernels] PairBlock → FA4 attention patched. "
         f"TMU → {mode}{fp8_str}{cueq_str}{graph_str} "

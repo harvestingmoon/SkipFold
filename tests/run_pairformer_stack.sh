@@ -31,13 +31,15 @@ DTYPE="${5:-bfloat16}"
 VARIANTS="${6:-baseline,fa4,fa4_cueq,fa4_cueq_graph}"
 GRAPH_MIN="${7:-128}"
 GRAPH_MAX="${8:-384}"
+GRAPH_MODE="${9:-per-block}"
+SUPERBLOCK_SIZE="${10:-4}"
 
 echo ""
 echo -e "${BLUE}====================================================================${NC}"
 echo -e "${BLUE}  48-Layer PairFormer Stack Benchmark${NC}"
 echo -e "${BLUE}  N: ${YELLOW}${SEQ_LENGTHS}${NC}  batch: ${YELLOW}${BATCH}${NC}  hot iters: ${YELLOW}${ITERS}${NC}  amortize-over: ${YELLOW}${AMORTIZE_OVER}${NC}${BLUE}  dtype: ${YELLOW}${DTYPE}${NC}"
 echo -e "${BLUE}  variants: ${YELLOW}${VARIANTS}${NC}"
-echo -e "${BLUE}  graph range: ${YELLOW}${GRAPH_MIN}..${GRAPH_MAX}${NC}"
+echo -e "${BLUE}  graph mode: ${YELLOW}${GRAPH_MODE}${NC}  range: ${YELLOW}${GRAPH_MIN}..${GRAPH_MAX}${NC}${BLUE}  superblock_size: ${YELLOW}${SUPERBLOCK_SIZE}${NC}"
 echo -e "${BLUE}====================================================================${NC}"
 
 "$PYTHON_BIN" benchmark_pairformer_stack.py \
@@ -48,7 +50,9 @@ echo -e "${BLUE}================================================================
     --dtype "$DTYPE" \
     --variants "$VARIANTS" \
     --graph-min-tokens "$GRAPH_MIN" \
-    --graph-max-tokens "$GRAPH_MAX"
+    --graph-max-tokens "$GRAPH_MAX" \
+    --graph-mode "$GRAPH_MODE" \
+    --superblock-size "$SUPERBLOCK_SIZE"
 
 echo ""
 echo -e "${GREEN}Done. Stack benchmark finished.${NC}"

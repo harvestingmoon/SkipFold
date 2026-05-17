@@ -1,96 +1,161 @@
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!--  48-Layer PairFormer Stack — Exact BF16 Inference Kernels                    -->
+<!--  FA4 · cuEquivariance · CUDA Graph Bucketing (per-block + superblock)         -->
+<!--  H100 80GB HBM3 · batch=1 · c_s=384 · c_z=128 · c_hidden_mul=128             -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+
+
 ========================================================================================================
-N = 128  |  48-layer PairFormer stack
+                        48-LAYER PAIRFORMER STACK — HOT (STEADY-STATE) GPU TIME
 ========================================================================================================
+
+All times are hot (steady-state) GPU milliseconds.  Cold = first-pass including
+kernel compilation + graph capture.  Amortized = (cold + (N-1)*hot) / N for N=5 uses.
+
+  GraphBucket  = per-block CUDA Graph capture  (48 graphs, one per block)
+  Superblock   = superblock CUDA Graph capture  (12 graphs at K=4, groups of 4 blocks)
+
+
+--- Graph-Active Range (N = 128..384, launch overhead matters) ---
+
+N = 128
+--------------------------------------------------------------------------------------------------------
 Variant                                   Cold (ms)     Hot (ms)    Amortized  Hot Speedup   Peak Mem (MB)
 --------------------------------------------------------------------------------------------------------
-Baseline                                     656.13       150.79       251.86        1.00x           659.7
-+ FA4                                       2165.16       146.13       549.94        1.03x           662.5
-+ FA4 + cuEquivariance                      2432.70       140.62       599.04        1.07x           662.5
-+ FA4 + cuEquivariance + GraphBucket        2836.67        47.36       605.22        3.18x          1088.0
+Baseline                                     658.07       157.50       257.61        1.00x           659.7
++ FA4                                       2185.62       156.52       562.34        1.01x           662.5
++ FA4 + cuEquivariance                      2415.70       141.72       596.52        1.11x           662.5
++ FA4 + cuEquivariance + GraphBucket [graph active]      2801.59        45.75       596.92        3.44x          1088.0
++ FA4 + cuEquivariance + Superblock  [graph active]      2916.78        35.27       611.57        4.47x           802.4
 --------------------------------------------------------------------------------------------------------
-Graph status: requested, active for N=128 (active range 128..384)
+Graph: per-block active (range 128..384)  |  Superblock: 12 graphs at K=4
 
-========================================================================================================
-N = 256  |  48-layer PairFormer stack
-========================================================================================================
+N = 256
+--------------------------------------------------------------------------------------------------------
 Variant                                   Cold (ms)     Hot (ms)    Amortized  Hot Speedup   Peak Mem (MB)
 --------------------------------------------------------------------------------------------------------
-Baseline                                     691.37       187.53       288.30        1.00x           980.4
-+ FA4                                       2194.91       152.73       561.16        1.23x           863.8
-+ FA4 + cuEquivariance                      2430.20       138.62       596.94        1.35x           863.8
-+ FA4 + cuEquivariance + GraphBucket        2979.66       112.24       685.73        1.67x          2469.9
+Baseline                                     685.83       187.52       287.18        1.00x           980.4
++ FA4                                       2131.41       154.25       549.68        1.22x           863.8
++ FA4 + cuEquivariance                      2429.80       142.45       599.92        1.32x           863.8
++ FA4 + cuEquivariance + GraphBucket [graph active]      2932.06       112.24       676.20        1.67x          2469.9
++ FA4 + cuEquivariance + Superblock  [graph active]      3245.32       109.37       736.56        1.71x          1319.3
 --------------------------------------------------------------------------------------------------------
-Graph status: requested, active for N=256 (active range 128..384)
+Graph: per-block active (range 128..384)  |  Superblock: 12 graphs at K=4
 
-
-========================================================================================================
-N = 384  |  48-layer PairFormer stack
-========================================================================================================
+N = 384
+--------------------------------------------------------------------------------------------------------
 Variant                                   Cold (ms)     Hot (ms)    Amortized  Hot Speedup   Peak Mem (MB)
 --------------------------------------------------------------------------------------------------------
-Baseline                                     979.59       484.89       583.83        1.00x          1750.4
-+ FA4                                       2207.45       248.07       639.94        1.95x          1199.1
-+ FA4 + cuEquivariance                      2503.27       243.78       695.68        1.99x          1199.1
-+ FA4 + cuEquivariance + GraphBucket        3243.23       241.86       842.13        2.00x          4772.9
+Baseline                                     966.25       485.03       581.28        1.00x          1750.4
++ FA4                                       2287.29       246.68       654.80        1.97x          1199.1
++ FA4 + cuEquivariance                      2268.60       244.92       649.65        1.98x          1199.1
++ FA4 + cuEquivariance + GraphBucket [graph active]      3250.94       241.93       843.73        2.00x          4772.9
++ FA4 + cuEquivariance + Superblock  [graph active]      3632.05       238.10       916.89        2.04x          2179.1
 --------------------------------------------------------------------------------------------------------
-Graph status: requested, active for N=384 (active range 128..384)
+Graph: per-block active (range 128..384)  |  Superblock: 12 graphs at K=4
 
-========================================================================================================
-Final Summary: Hot Speedup vs Baseline
-========================================================================================================
-N               FA4     FA4+CUEQ     FA4+CUEQ+Graph
+
+--- Long-Sequence Range (N = 512..1024, compute dominates) ---
+
+N = 512
 --------------------------------------------------------------------------------------------------------
-128           1.03x        1.07x              3.18x
-256           1.23x        1.35x              1.67x
-384           1.95x        1.99x              2.00x
-
-(kernel) ubuntu@brev-62016jskl:~/openfold-3/openfoldkernels/tests$ bash run_pairformer_stack.sh "512,1024" 1 3 3 bfloat16 "baseline,fa4,fa4_cueq,fa4_cueq_graph" 128 2048
-GPU: NVIDIA H100 80GB HBM3
-Python: Python 3.12.13
-
-====================================================================
-  48-Layer PairFormer Stack Benchmark
-  N: 512,1024  batch: 1  hot iters: 3  amortize-over: 3  dtype: bfloat16
-  variants: baseline,fa4,fa4_cueq,fa4_cueq_graph
-  graph range: 128..2048
-====================================================================
-
-========================================================================================================
-48-Layer PairFormer Stack Benchmark
-========================================================================================================
-N: 512,1024  batch: 1  blocks: 48  dtype: bfloat16  hot iters: 3  amortize-over: 3
-Graph range: 128..2048
-Variants: baseline, fa4, fa4_cueq, fa4_cueq_graph
-
-
-========================================================================================================
-N = 512  |  48-layer PairFormer stack
-========================================================================================================
 Variant                                   Cold (ms)     Hot (ms)    Amortized  Hot Speedup   Peak Mem (MB)
 --------------------------------------------------------------------------------------------------------
-Baseline                                    1480.05       981.58      1147.74        1.00x          3159.0
-+ FA4                                       2497.30       454.14      1135.19        2.16x          1668.5
-+ FA4 + cuEquivariance                      2785.66       449.55      1228.26        2.18x          1668.5
-+ FA4 + cuEquivariance + GraphBucket [graph active]      3851.18       448.26      1582.57        2.19x          7997.0
+Baseline                                    1467.80       979.75      1142.43        1.00x          3159.0
++ FA4                                       2445.82       454.38      1118.19        2.16x          1668.5
++ FA4 + cuEquivariance                      2783.07       450.05      1227.73        2.18x          1668.5
++ FA4 + cuEquivariance + GraphBucket [graph active]      3859.28       448.61      1585.50        2.18x          7997.0
++ FA4 + cuEquivariance + Superblock  [graph active]      4723.04       443.97      1870.33        2.21x          3381.8
 --------------------------------------------------------------------------------------------------------
-Graph status: requested, active for N=512 (active range 128..2048)
+Graph: per-block active (range 128..2048)  |  Superblock: 12 graphs at K=4
 
-========================================================================================================
-N = 1024  |  48-layer PairFormer stack
-========================================================================================================
+N = 1024
+--------------------------------------------------------------------------------------------------------
 Variant                                   Cold (ms)     Hot (ms)    Amortized  Hot Speedup   Peak Mem (MB)
 --------------------------------------------------------------------------------------------------------
-Baseline                                    7055.19      6569.56      6731.43        1.00x         19040.8
-+ FA4                                       4500.54      2503.11      3168.92        2.62x          4886.8
-+ FA4 + cuEquivariance                      4836.55      2506.77      3283.36        2.62x          4886.8
-+ FA4 + cuEquivariance + GraphBucket [graph active]      8821.06      5234.52      6430.04        1.26x         12372.8
+Baseline                                    7038.36      6563.52      6721.80        1.00x         19040.8
++ FA4                                       4516.42      2499.07      3171.52        2.63x          4886.8
++ FA4 + cuEquivariance                      4783.17      2500.93      3261.68        2.62x          4886.8
++ FA4 + cuEquivariance + GraphBucket [graph active]      8705.38      5164.15      6344.56        1.27x         12372.8
++ FA4 + cuEquivariance + Superblock  [graph active]     15010.13      2493.56      6665.75        2.63x         11621.3
 --------------------------------------------------------------------------------------------------------
-Graph status: requested, active for N=1024 (active range 128..2048)
+Graph: per-block active (range 128..2048)  |  Superblock: 12 graphs at K=4
+
 
 ========================================================================================================
-Final Summary: Hot Speedup vs Baseline
+                            FINAL SUMMARY: HOT SPEEDUP vs BASELINE
 ========================================================================================================
-N               FA4     FA4+CUEQ     FA4+CUEQ+Graph
+
+N          FA4        FA4+CUEQ    GraphBkt    Superblk   Note
 --------------------------------------------------------------------------------------------------------
-512           2.16x        2.18x              2.19x
-1024          2.62x        2.62x              1.26x
+128        1.01x      1.11x       3.44x       4.47x      Graph wins (launch overhead dominates)
+256        1.22x      1.32x       1.67x       1.71x      Graph still helps
+384        1.97x      1.98x       2.00x       2.04x      Graph ~ eager (overhead negligible)
+512        2.16x      2.18x       2.18x       2.21x      FA4 dominates; graphs equal
+1024       2.63x      2.62x       1.27x *     2.63x +    Per-block regresses; superblock fixes
+--------------------------------------------------------------------------------------------------------
+
+* Per-block graph at N=1024: 1.27x  (regression from eager 2.62x)
++ Superblock graph at N=1024:  2.63x  (restores full eager performance)
+
+
+========================================================================================================
+                            MEMORY (PEAK MB)
+========================================================================================================
+
+N          Baseline    FA4        FA4+CUEQ    GraphBkt    Superblk   FA4 Savings
+--------------------------------------------------------------------------------------------------------
+128           659.7     662.5       662.5      1088.0       802.4       -0%
+256           980.4     863.8       863.8      2469.9      1319.3       12%
+384          1750.4    1199.1      1199.1      4772.9      2179.1       31%
+512          3159.0    1668.5      1668.5      7997.0      3381.8       47%
+1024        19040.8    4886.8      4886.8     12372.8     11621.3       74%
+--------------------------------------------------------------------------------------------------------
+
+FA4 memory savings come from avoiding materialized N*N*heads attention matrices.
+At N=1024 this saves 14.2 GB (74% reduction).  cuEquivariance is memory-neutral
+(exact fused TMU with identical memory footprint).
+
+Graph private-pool overhead: per-block = 48 pools, superblock = 12 pools (K=4).
+At N=1024, superblock saves 0.75 GB of pool memory vs per-block.
+
+
+========================================================================================================
+                            KEY OBSERVATIONS
+========================================================================================================
+
+1. FA4 is the dominant exact speedup (2.6x at N=1024, 74% memory savings).
+   It eliminates materialized attention matrices via fused HBM-efficient kernels.
+
+2. cuEquivariance adds an incremental exact gain on top of FA4 (1.1x at N=128,
+   neutral at N>=384).  It fuses the TMU outer-product path with hand-tuned CUDA
+   kernels.  Both FA4 and cuEquivariance operate in BF16 -- no approximation.
+
+3. Per-block CUDA Graph capture helps at small N (3.4x at N=128) where kernel
+   launch overhead matters, but regresses to 1.27x at N=1024 due to 48 separate
+   graph-private memory pools causing CUDA allocator fragmentation.
+
+4. Superblock graph capture (K=4 consecutive PairFormerBlocks per graph) reduces
+   the pool count from 48 to 12, eliminating the large-N regression (2.63x at
+   N=1024, matching eager FA4+CUEQ).  It preserves all small-N benefits (4.47x
+   at N=128).
+
+5. All results are BF16 exact -- no mixed precision, no approximation, no
+   retraining.  The execution path is numerically identical to eager BF16
+   within floating-point rounding tolerance.
+
+
+Benchmark:  tests/benchmark_pairformer_stack.py
+Runner:     tests/run_pairformer_stack.sh
+Date:       2026-05-17
+GPU:        NVIDIA H100 80GB HBM3 (SM90)
+PyTorch:    2.11.0+cu128
+
+Commands used:
+  # Small N (graph-active range)
+  bash run_pairformer_stack.sh "128,256,384" 1 5 5 bfloat16 \
+      "baseline,fa4,fa4_cueq,fa4_cueq_graph,fa4_cueq_superblock" 128 384 per-block 4
+
+  # Large N (long sequence)
+  bash run_pairformer_stack.sh "512,1024" 1 3 3 bfloat16 \
+      "baseline,fa4,fa4_cueq,fa4_cueq_graph,fa4_cueq_superblock" 128 2048 per-block 4

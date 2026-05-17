@@ -1,11 +1,22 @@
+<!-- ═══════════════════════════════════════════════════════════════════════ -->
+<!--  OpenFold Kernels — PairFormer Inference Optimizations                   -->
+<!--  FA4 · cuEquivariance · CUDA Graph Bucketing (per-block + superblock)     -->
+<!--  Exact BF16 kernels — no approximation, no retraining                     -->
+<!-- ═══════════════════════════════════════════════════════════════════════ -->
+
 # PairFormer Inference Kernels
 
 ## FA4 · cuEquivariance · CUDA Graph Bucketing
 
 **Three exact, composable optimizations for the AlphaFold 3 PairFormer stack.**
-All results are **BF16, numerically exact** — no approximations, no mixed precision,
-no retraining. Benchmarked on an **NVIDIA H100 80 GB HBM3** at the real OF3 model
-dimensions (`c_s=384, c_z=128, c_hidden_mul=128, c_hidden_pair_att=32, no_blocks=48`).
+All results are **BF16, numerically exact** — no approximations, no mixed
+precision, no retraining. Benchmarked on an **NVIDIA H100 80 GB HBM3** at the
+real OF3 model dimensions (`c_s=384, c_z=128, c_hidden_mul=128,
+c_hidden_pair_att=32, no_blocks=48`).
+
+The key contribution is a **superblock CUDA Graph capture strategy** that
+eliminates the large-sequence regression observed with naive per-block graph
+capture, while preserving all small-sequence benefits.
 
 ---
 
@@ -19,90 +30,142 @@ Each of the 48 PairFormer blocks contains three compute-heavy operations:
 | Triangle attention (start + end) | $O(N^2 \cdot c)$ | FA4 |
 | Pair transition (SwiGLU feed-forward) | $O(N^2 \cdot c^2)$ | native |
 
-Our three techniques attack these bottlenecks without changing the numerics:
+Our techniques attack these bottlenecks without changing the numerics:
 
-| Technique | Target | What it does | Numerics |
-|-----------|--------|-------------|----------|
-| **FA4** | Triangle attention | Fused HBM-efficient attention kernels; eliminates materialized attention matrices | BF16, exact within rounding |
-| **cuEquivariance** | Triangle multiplicative update | Fused, hand-tuned CUDA kernels for the TMU outer-product path | BF16, exact |
-| **CUDA Graph Bucketing** | Launch overhead | Pre-captures a CUDA Graph at each bucket size; replays all 48 blocks in a handful of graph launches | BF16, identical to eager |
+| Technique | Target | What it does |
+|-----------|--------|-------------|
+| **FA4** | Triangle attention | Fused HBM-efficient attention kernels; eliminates materialized attention matrices. Saves 74% memory at N=1024. |
+| **cuEquivariance** | Triangle multiplicative update | Fused, hand-tuned CUDA kernels for the TMU outer-product path. Exact BF16 output. |
+| **CUDA Graph Bucketing** (per-block) | Kernel launch overhead | Captures one CUDA Graph per PairFormer block (48 graphs). Effective at small N where launch overhead dominates. |
+| **CUDA Graph Bucketing** (superblock) | Per-block graph fragmentation | Captures K consecutive PairFormer blocks as one graph (48/K graphs). Fixes the allocator-fragmentation regression at large N. |
 
-All three compose: FA4 accelerates attention, cuEquivariance accelerates the TMU,
-and Graph Bucketing eliminates per-kernel launch overhead across the entire stack.
+---
+
+## Architecture: Per-Block vs Superblock Graph Capture
+
+**Why two graph modes?**
+
+Naive per-block graph capture works well at small sequence lengths (N ≤ 384)
+where kernel launch overhead is significant. Each of the 48 PairFormer blocks
+gets its own captured CUDA Graph, and replaying 48 graphs eliminates the
+overhead of hundreds of individual kernel launches.
+
+At large N (≥ 1024), each per-block graph's private CUDA memory pool grows
+large enough that 48 separate pools fragment the GPU allocator. The non-graph
+operations between graph replays (attention-pair-bias, single-transition)
+struggle to find contiguous memory, causing a **2× performance regression**.
+
+**Superblock capture** groups K consecutive PairFormer blocks into a single
+graph. At K=4, this reduces the pool count from 48 to 12, eliminating the
+allocator fragmentation while preserving the graph replay benefit.
+
+```
+Per-block (48 graphs):           Superblock K=4 (12 graphs):
+  Block 0 ──► [Graph 0]            Blocks 0-3  ──► [Graph 0]
+  Block 1 ──► [Graph 1]            Blocks 4-7  ──► [Graph 1]
+  Block 2 ──► [Graph 2]            Blocks 8-11 ──► [Graph 2]
+  ...                              ...
+  Block 47 ──► [Graph 47]          Blocks 44-47 ──► [Graph 11]
+```
+
+Each superblock graph captures the **full** `PairFormerBlock.forward` —
+including the pair stack, attention-pair-bias, and single-transition — not
+just the inner pair stack.
 
 ---
 
 ## Results: 48-Layer PairFormer Stack
 
-Hot (steady-state) GPU time for the full 48-block PairFormer stack on synthetic
-inputs at the real AF3 model shape. All variants use **BF16** throughout.
+Hot (steady-state) GPU time for the full 48-block PairFormer stack. All
+variants use **BF16** throughout. Results are reproducible; see `RESULTS.txt`
+for the complete output logs.
 
-### Graph-Active Range (128–384 tokens)
+| N | Baseline (ms) | + FA4 (ms) | + FA4 + CUEQ (ms) | + Per-Block Graph (ms) | + Superblock K=4 (ms) |
+|---|-------------:|-----------:|-------------------:|-----------------------:|----------------------:|
+| 128 | 157.5 | 156.5 | 141.7 | **45.8** (3.44×) | **35.3** (4.47×) |
+| 256 | 187.5 | 154.3 | 142.5 | **112.2** (1.67×) | **109.4** (1.71×) |
+| 384 | 485.0 | 246.7 | 244.9 | **241.9** (2.00×) | **238.1** (2.04×) |
+| 512 | 979.8 | 454.4 | 450.1 | **448.6** (2.18×) | **444.0** (2.21×) |
+| 1024 | 6,563.5 | 2,499.1 | 2,500.9 | 5,164.2 (1.27×) ✗ | **2,493.6** (2.63×) ✓ |
 
-CUDA Graph capture is active for sequence lengths in this range. Launch overhead
-is significant at small N, making Graph Bucketing highly effective.
+> **Key result (N=1024):** Per-block graph capture regresses to **1.27×** —
+> slower than eager FA4+CUEQ (2.62×) due to 48 separate CUDA memory pools
+> fragmenting the allocator. Superblock capture (12 graphs at K=4)
+> **restores full 2.63×** performance, matching eager execution.
 
-| N | Baseline (ms) | + FA4 (ms) | + FA4 + cuEquivariance (ms) | + FA4 + cuEquivariance + Graph (ms) | Graph speedup |
-|---|-------------:|-----------:|----------------------------:|------------------------------------:|--------------:|
-| 128 | 150.8 | 146.1 | 140.6 | **47.4** | **3.18×** |
-| 256 | 187.5 | 152.7 | 138.6 | **112.2** | **1.67×** |
-| 384 | 484.9 | 248.1 | 243.8 | **241.9** | **2.00×** |
+### Cold Pass (first forward, includes graph capture)
 
-> **N=128**: Graph Bucketing delivers a **3.18×** hot speedup over baseline.
-> The cold pass (including one-time graph capture for all 48 blocks) is 2837 ms;
-> every subsequent forward replays in 47 ms. Amortized over 5 uses, the
-> effective time is 605 ms.
+| N | Baseline Cold | Per-Block Graph Cold | Superblock Cold |
+|---|-------------:|---------------------:|----------------:|
+| 128 | 658 | 2,802 | 2,917 |
+| 256 | 686 | 2,932 | 3,245 |
+| 384 | 966 | 3,251 | 3,632 |
+| 512 | 1,468 | 3,859 | 4,723 |
+| 1024 | 7,038 | 8,705 | 15,010 |
 
-### Long-Sequence Range (512–1024 tokens, graph fallback)
+The cold pass includes one-time graph capture for all graphs. Superblock
+cold is higher at N=1024 because 12 individual superblock graphs are
+captured on the first forward pass. Subsequent forwards replay in ~2,494 ms.
 
-At large N, compute dominates and per-kernel launch overhead is negligible.
-Graph capture is disabled to avoid memory pool fragmentation from 48 separate
-per-block graph pools. FA4 + cuEquivariance carry the full speedup.
+### Peak Memory (MB)
 
-| N | Baseline (ms) | + FA4 (ms) | + FA4 + cuEquivariance (ms) | Speedup |
-|---|-------------:|-----------:|----------------------------:|--------:|
-| 512 | 981.6 | 454.1 | **449.6** | **2.18×** |
-| 1024 | 6569.6 | 2503.1 | **2506.8** | **2.62×** |
+| N | Baseline | + FA4 | + Per-Block Graph | + Superblock | FA4 Savings |
+|---|---------:|------:|------------------:|-------------:|------------:|
+| 128 | 660 | 663 | 1,088 | 802 | −0% |
+| 256 | 980 | 864 | 2,470 | 1,319 | 12% |
+| 384 | 1,750 | 1,199 | 4,773 | 2,179 | 31% |
+| 512 | 3,159 | 1,669 | 7,997 | 3,382 | 47% |
+| 1024 | 19,041 | 4,887 | 12,373 | 11,621 | **74%** |
 
-> FA4 alone provides 2.16–2.62× speedup; cuEquivariance adds an incremental
-> gain on top. Both are exact BF16 — no approximation is used.
-
-With graph capture forced active at N=512 (for diagnostic purposes only),
-hot time is 448 ms — identical to eager, confirming zero launch overhead
-benefit at this compute scale.
-
-### Memory: FA4 is the Dominant Win
-
-| N | Baseline (MB) | + FA4 (MB) | Savings |
-|---|-------------:|----------:|--------:|
-| 512 | 3,159 | 1,669 | **1.5 GB** (47%) |
-| 1024 | 19,041 | 4,887 | **14.2 GB** (74%) |
-
-FA4 avoids materializing the full $N \times N \times \text{heads}$ attention
-matrices, cutting memory by **47% at N=512** and **74% at N=1024**.
+FA4 alone saves **14.2 GB (74%)** at N=1024 by avoiding materialized
+attention matrices. Superblock reduces graph-pool memory vs per-block
+(11,621 MB vs 12,373 MB at N=1024) because 12 pools use less overhead
+than 48 pools.
 
 ---
 
 ## Results: Single PairFormer Block (Kernel-Level)
 
 Isolated block-level timing confirms where the speedup comes from.
-CUDA Graph Bucketing shows clean replay benefit at all N.
 
-| N | Baseline (ms) | + FA4 (ms) | + FA4 + FastBMM (ms) | + Graph Replay (ms) | Graph speedup |
-|---|-------------:|-----------:|---------------------:|--------------------:|--------------:|
-| 256 | 3.65 | 2.28 | 2.84 | **1.29** | **2.83×** |
-| 512 | 20.03 | 9.06 | 5.75 | **5.38** | **3.72×** |
-| 1024 | 135.45 | 50.66 | 24.64 | **24.61** | **5.50×** |
+| N | Baseline (ms) | + FA4 (ms) | + FA4 + FastBMM (ms) | + Graph Replay (ms) |
+|---|-------------:|-----------:|---------------------:|--------------------:|
+| 256 | 3.65 | 2.28 | 2.84 | **1.29** (2.83×) |
+| 512 | 20.03 | 9.06 | 5.75 | **5.38** (3.72×) |
+| 1024 | 135.45 | 50.66 | 24.64 | **24.61** (5.50×) |
 
-> FastBMM + FA4 is the exact kernel path. At N=1024, graph replay time is
-> identical to eager (24.61 ms vs 24.64 ms), confirming launch overhead is
-> negligible when each kernel does ~$O(N^2)$ work.
+> At N=1024, graph replay time equals eager (24.61 ms vs 24.64 ms) —
+> launch overhead is negligible when each kernel does O(N²) work. This
+> explains why graph capture benefits are concentrated at small N.
+
+---
+
+## Key Observations
+
+1. **FA4 is the dominant exact speedup** — 2.6× at N=1024 with 74% memory
+   savings. It eliminates materialized attention matrices via fused
+   HBM-efficient kernels.
+
+2. **cuEquivariance adds an incremental gain** — 1.1× at N=128, neutral at
+   N≥384. It fuses the TMU outer-product path with hand-tuned CUDA kernels.
+
+3. **Per-block graph capture helps at small N** — 3.4× at N=128 where kernel
+   launch overhead dominates, but **regresses to 1.27× at N=1024** due to
+   48 graph-private memory pools fragmenting the CUDA allocator.
+
+4. **Superblock graph capture fixes the large-N regression** — 2.63× at
+   N=1024, matching eager FA4+CUEQ. It reduces pool count from 48 to 12
+   (at K=4) while preserving all small-N benefits (4.47× at N=128).
+
+5. **All results are exact BF16** — no mixed precision, no approximation, no
+   retraining. Outputs are numerically identical to eager BF16 execution
+   within floating-point rounding tolerance.
 
 ---
 
 ## How to Run
 
-Everything lives in `tests/`. Activate the kernel Conda environment first:
+Activate the kernel Conda environment first:
 
 ```bash
 source ~/miniconda3/bin/activate kernel
@@ -113,16 +176,39 @@ source ~/miniconda3/bin/activate kernel
 ```bash
 cd tests/
 
-# Graph showcase (N = 128, 256, 384 — graph active)
-bash run_pairformer_stack.sh "128,256,384" 1 5 5
+# Full sweep — all 5 variants at all 5 sequence lengths
+bash run_pairformer_stack.sh "128,256,384" 1 5 5 bfloat16 \
+    "baseline,fa4,fa4_cueq,fa4_cueq_graph,fa4_cueq_superblock" 128 384 per-block 4
 
-# Long-sequence scaling (N = 512, 1024 — graph fallback)
-bash run_pairformer_stack.sh "512,1024" 1 3 3 bfloat16 "baseline,fa4,fa4_cueq"
-
-# Long-sequence with graph diagnostic (graph active outside safe range)
 bash run_pairformer_stack.sh "512,1024" 1 3 3 bfloat16 \
-    "baseline,fa4,fa4_cueq,fa4_cueq_graph" 128 2048
+    "baseline,fa4,fa4_cueq,fa4_cueq_graph,fa4_cueq_superblock" 128 2048 per-block 4
+
+# Per-block vs superblock head-to-head at critical N=1024
+bash run_pairformer_stack.sh "1024" 1 3 3 bfloat16 \
+    "baseline,fa4,fa4_cueq,fa4_cueq_graph,fa4_cueq_superblock" 128 2048 per-block 4
+
+# Superblock with different group sizes (K=8)
+bash run_pairformer_stack.sh "1024" 1 3 3 bfloat16 \
+    "baseline,fa4_cueq_superblock" 128 9999 superblock 8
 ```
+
+**Shell wrapper positional arguments:**
+
+| Pos | Arg | Default | Description |
+|-----|-----|---------|-------------|
+| $1 | seq_lengths | 128,256,384 | Comma-separated N values |
+| $2 | batch | 1 | Batch size |
+| $3 | iters | 5 | Hot iterations after cold pass |
+| $4 | amortize_over | 5 | N for amortized time calculation |
+| $5 | dtype | bfloat16 | Data type |
+| $6 | variants | baseline,fa4,... | Comma-separated variant names |
+| $7 | graph_min_tokens | 128 | Min N for per-block graph capture |
+| $8 | graph_max_tokens | 384 | Max N for per-block graph capture |
+| $9 | graph_mode | per-block | "none" / "per-block" / "superblock" |
+| $10 | superblock_size | 4 | K blocks per superblock graph |
+
+**Available variants:** `baseline`, `fa4`, `fa4_cueq`, `fa4_cueq_graph`,
+`fa4_cueq_superblock`
 
 ### Single-Block Benchmark (Supporting)
 
@@ -138,7 +224,6 @@ bash run_pairformer.sh "256,512,1024" 1 128 128 true 5 true true false
 | `OF3_USE_FA4` | `true` | Flash Attention 4 for triangle attention |
 | `OF3_USE_CUEQ` | `false` | cuEquivariance fused TMU backend |
 | `OF3_USE_GRAPH_BUCKETS` | `false` | CUDA Graph bucketing for PairFormer blocks |
-| `OF3_USE_FP8_TRANSITION` | `false` | FP8 for transition GEMMs (experimental) |
 
 ---
 
@@ -148,13 +233,14 @@ bash run_pairformer.sh "256,512,1024" 1 128 128 true 5 true true false
 |------|---------|
 | `main_kernels/pairformer_cute.py` | Optimized PairFormer block (FA4 + FastBMM + cuEquivariance dispatch) |
 | `main_kernels/triangular_multiplicative_update_v2.py` | TMU dispatch with cuEquivariance exact backend |
-| `main_kernels/graph_buckets.py` | CUDA Graph bucket manager (capture + replay) |
-| `main_kernels/precision_policy.py` | Precision policy for optional FP8 transitions |
-| `patch_pairblock.py` | Runtime model patching (FA4 + cuEquivariance + Graph → OF3) |
+| `main_kernels/graph_buckets.py` | CUDA Graph bucket manager — capture, replay, superblock support, pool instrumentation |
+| `main_kernels/precision_policy.py` | Precision policy for optional FP8 transitions (experimental) |
+| `patch_pairblock.py` | Runtime model patching — FA4, cuEquivariance, per-block and superblock graph capture |
 | `_run_entry.py` | Inference entry point |
 | `run_openfold_kernels.sh` | Main inference launcher |
-| `tests/benchmark_pairformer_stack.py` | 48-layer synthetic PairFormer stack benchmark |
-| `tests/run_pairformer_stack.sh` | Stack benchmark runner |
+| `tests/benchmark_pairformer_stack.py` | 48-layer synthetic PairFormer stack benchmark (all graph modes) |
+| `tests/run_pairformer_stack.sh` | Stack benchmark runner with full CLI surface |
 | `tests/benchmark_pairformer_simple.py` | Single PairFormer block benchmark |
 | `tests/run_pairformer.sh` | Single-block benchmark runner |
 | `tests/accuracy_test.py` | End-to-end CASP16 structural accuracy test |
+| `RESULTS.txt` | Complete benchmark results with context |
