@@ -21,4 +21,4 @@ timer_test/
 profile_baseline/
 speed.txt
 RESULTS.txt
-
+accuracy_test.txt

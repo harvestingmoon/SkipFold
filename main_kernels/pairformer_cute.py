@@ -9,6 +9,9 @@ Features:
   * Fully fused CuTe kernel with TMA/WGMMA pipeline
   * ~4-10x speedup on large pair representations (N >= 256)
 - Optimized pair transitions with CuTeDSL linear layers
+- **NEW**: FP8 transition GEMMs with BF16 module boundaries (SM90+, H100)
+  * Only transition (feed-forward) GEMMs use FP8
+  * TMU, attention, LayerNorm, activations, residuals stay in BF16
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ class PairformerBlockCute(nn.Module):
         use_fast_triangle_multiplication: bool = False,
         use_cutedsl_triangle_multiplication: bool = False,
         use_cutedsl_pair_transition: bool = False,
+        use_fp8_pair_transition: bool = False,
         use_fused_qkv_triangle_attention: bool = False,
         # Count-HODLR parameters
         use_count_hodlr_triangle_multiplication: bool = False,
@@ -68,6 +72,8 @@ class PairformerBlockCute(nn.Module):
         use_sad_hodlr_triangle_multiplication: bool = False,
         triangle_sad_dilation: int = 4,
         triangle_sad_anchor_width: int = 16,
+        # cuEquivariance exact fused TMU backend
+        use_cueq_triangle_multiplication: bool = False,
     ):
         super().__init__()
 
@@ -90,6 +96,7 @@ class PairformerBlockCute(nn.Module):
                 use_sad_hodlr=use_sad_hodlr_triangle_multiplication,
                 sad_dilation=triangle_sad_dilation,
                 sad_anchor_width=triangle_sad_anchor_width,
+                use_cueq=use_cueq_triangle_multiplication,
             )
             self.tri_mul_in = TriangularMultiplicationIncomingV2(
                 c_z,
@@ -106,6 +113,7 @@ class PairformerBlockCute(nn.Module):
                 use_sad_hodlr=use_sad_hodlr_triangle_multiplication,
                 sad_dilation=triangle_sad_dilation,
                 sad_anchor_width=triangle_sad_anchor_width,
+                use_cueq=use_cueq_triangle_multiplication,
             )
         elif fuse_projection_weights:
             self.tri_mul_out = FusedTriangleMultiplicationOutgoing(
@@ -142,12 +150,13 @@ class PairformerBlockCute(nn.Module):
         )
 
         if transition_type == "relu":
-            if use_cutedsl_pair_transition:
+            if use_cutedsl_pair_transition or use_fp8_pair_transition:
                 self.pair_transition = ReLUTransitionV2(
                     c_in=c_z,
                     n=transition_n,
                     linear_init_params=linear_init_params.pair_transition.relu,
-                    use_cutedsl_linear=True,
+                    use_cutedsl_linear=use_cutedsl_pair_transition,
+                    use_fp8_linear=use_fp8_pair_transition,
                 )
             else:
                 self.pair_transition = ReLUTransition(
@@ -156,12 +165,13 @@ class PairformerBlockCute(nn.Module):
                     linear_init_params=linear_init_params.pair_transition.relu,
                 )
         elif transition_type == "swiglu":
-            if use_cutedsl_pair_transition:
+            if use_cutedsl_pair_transition or use_fp8_pair_transition:
                 self.pair_transition = SwiGLUTransitionV2(
                     c_in=c_z,
                     n=transition_n,
                     linear_init_params=linear_init_params.pair_transition.swiglu,
-                    use_cutedsl_linear=True,
+                    use_cutedsl_linear=use_cutedsl_pair_transition,
+                    use_fp8_linear=use_fp8_pair_transition,
                 )
             else:
                 self.pair_transition = SwiGLUTransition(

@@ -73,21 +73,55 @@ CONFIGS = [
     },
     {
         "name": "sad_hodlr",
-        "label": "SAD-HODLR d=4 (no FA4)",
+        "label": "SAD-HODLR d=2 (no FA4)",
         "env": {"OF3_USE_FA4": "false", "OF3_USE_HODLR": "true",
                 "OF3_USE_SAD_HODLR": "true",
-                "OF3_SAD_DILATION": "4",
+                "OF3_SAD_DILATION": "2",
                 "OF3_SAD_ANCHOR_WIDTH": "16",
                 "OF3_USE_NYSTROM": "false"},
     },
     {
         "name": "sad_hodlr_fa4",
-        "label": "SAD-HODLR d=4 + FA4",
+        "label": "SAD-HODLR d=2 + FA4",
         "env": {"OF3_USE_FA4": "true", "OF3_USE_HODLR": "true",
                 "OF3_USE_SAD_HODLR": "true",
-                "OF3_SAD_DILATION": "4",
+                "OF3_SAD_DILATION": "2",
                 "OF3_SAD_ANCHOR_WIDTH": "16",
                 "OF3_USE_NYSTROM": "false"},
+    },
+    {
+        "name": "cueq_graph",
+        "label": "cuEquivariance + GraphBuckets (48-block, no FP8)",
+        "env": {"OF3_USE_FA4": "true",
+                "OF3_USE_HODLR": "false",
+                "OF3_USE_NYSTROM": "false",
+                "OF3_USE_SAD_HODLR": "false",
+                "OF3_USE_CUEQ": "true",
+                "OF3_USE_GRAPH_BUCKETS": "true",
+                "OF3_USE_FP8_TRANSITION": "false"},
+    },
+    {
+        "name": "cueq_graph_fp8",
+        "label": "cuEquivariance + GraphBuckets + FP8 + Profile",
+        "env": {"OF3_USE_FA4": "true",
+                "OF3_USE_HODLR": "false",
+                "OF3_USE_NYSTROM": "false",
+                "OF3_USE_SAD_HODLR": "false",
+                "OF3_USE_CUEQ": "true",
+                "OF3_USE_GRAPH_BUCKETS": "true",
+                "OF3_USE_FP8_TRANSITION": "true",
+                "OF3_PROFILE": "true"},
+    },
+    {
+        "name": "cueq",
+        "label": "cuEquivariance (BF16, eager, no FP8)",
+        "env": {"OF3_USE_FA4": "true",
+                "OF3_USE_HODLR": "false",
+                "OF3_USE_NYSTROM": "false",
+                "OF3_USE_SAD_HODLR": "false",
+                "OF3_USE_CUEQ": "true",
+                "OF3_USE_GRAPH_BUCKETS": "false",
+                "OF3_USE_FP8_TRANSITION": "false"},
     },
 ]
 
@@ -167,7 +201,10 @@ def run_config(
     print(f"    → {config['label']}")
     print(f"      FA4={config['env'].get('OF3_USE_FA4','?')}  "
           f"SAD={config['env'].get('OF3_USE_SAD_HODLR','?')}  "
-          f"SAD-d={config['env'].get('OF3_SAD_DILATION','?')}")
+          f"SAD-d={config['env'].get('OF3_SAD_DILATION','?')}  "
+          f"CUEQ={config['env'].get('OF3_USE_CUEQ','?')}  "
+          f"Graph={config['env'].get('OF3_USE_GRAPH_BUCKETS','?')}  "
+          f"FP8={config['env'].get('OF3_USE_FP8_TRANSITION','?')}")
     print(f"      output: {out_dir}")
     sys.stdout.flush()
 
@@ -526,6 +563,10 @@ def main():
         help="Comma-separated list of specific target IDs to run (e.g. T0271s6,T0272s6,T0240)",
     )
     parser.add_argument(
+        "--configs", type=str, default=None,
+        help="Comma-separated list of config names to run (e.g. baseline,cueq_graph_fp8). Default=all.",
+    )
+    parser.add_argument(
         "--diverse", type=int, default=0,
         help="Select N targets from diverse length buckets. N=3 picks one each from [500-800), [800-1200), [1200-1800). Uses fixed random seed per bucket.",
     )
@@ -534,6 +575,19 @@ def main():
         help="Reuse cached MSAs (do not clear /tmp/of3-of-ubuntu/). First run must have cached MSAs.",
     )
     args = parser.parse_args()
+
+    # ── Filter configs if --configs specified ────────────────────────────
+    global CONFIGS
+    if args.configs:
+        requested = set(args.configs.split(","))
+        CONFIGS = [c for c in CONFIGS if c["name"] in requested]
+        if not CONFIGS:
+            print(f"[ERROR] No configs match --configs {args.configs}")
+            print(f"  Available: {[c['name'] for c in [
+                {'name':'baseline'},{'name':'fa4_only'},{'name':'sad_hodlr'},
+                {'name':'sad_hodlr_fa4'},{'name':'cueq_graph_fp8'}]]}")
+            sys.exit(1)
+        print(f"  Configs filtered: {[c['name'] for c in CONFIGS]}")
 
     out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)

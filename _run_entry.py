@@ -34,9 +34,12 @@ if __name__ == "__main__":
     use_sad      = sys.argv[12].lower() == "true" if len(sys.argv) > 12 else False
     sad_dilation = int(sys.argv[13]) if len(sys.argv) > 13 and sys.argv[13].isdigit() else 4
     sad_anchor_w = int(sys.argv[14]) if len(sys.argv) > 14 and sys.argv[14].isdigit() else 16
+    use_fp8      = sys.argv[15].lower() == "true" if len(sys.argv) > 15 else False
+    use_gbuckets = sys.argv[16].lower() == "true" if len(sys.argv) > 16 else False
+    use_cueq     = sys.argv[17].lower() == "true" if len(sys.argv) > 17 else False
 
     runner_yaml = None
-    for i, arg in enumerate(sys.argv[15:], start=15):
+    for i, arg in enumerate(sys.argv[18:], start=18):
         if arg == "--runner-yaml" and i + 1 < len(sys.argv):
             runner_yaml = sys.argv[i + 1]
             break
@@ -54,6 +57,9 @@ if __name__ == "__main__":
         use_sad_hodlr=use_sad,
         sad_dilation=sad_dilation,
         sad_anchor_width=sad_anchor_w,
+        use_fp8_transition=use_fp8,
+        use_graph_buckets=use_gbuckets,
+        use_cueq=use_cueq,
     )
 
     # ── now it is safe to import openfold3 ───────────────────────────────────

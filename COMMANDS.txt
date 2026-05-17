@@ -1,0 +1,16 @@
+cd /home/ubuntu/openfold-3/openfoldkernels
+
+# Run cueq-only via shell (bypasses accuracy_test's HF scan)
+OF3_USE_FA4=true OF3_USE_HODLR=false OF3_USE_CUEQ=true \
+OF3_USE_GRAPH_BUCKETS=false OF3_USE_FP8_TRANSITION=false \
+OF3_MSA_SERVER=false \
+OF3_OUTPUT=casp16_ablation/results_cueq \
+bash run_openfold_kernels.sh casp16_ablation/queries/T0271s6.json
+
+
+cd /home/ubuntu/openfold-3/openfoldkernels/tests
+bash run_pairformer_stack.sh "128,256,384" 1 5 5
+
+
+cd /home/ubuntu/openfold-3/openfoldkernels/tests
+bash run_pairformer.sh "128,256,384,512,1024" 1 128 128 true 5 true true false

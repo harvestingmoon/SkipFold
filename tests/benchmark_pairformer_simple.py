@@ -91,11 +91,30 @@ def benchmark_attention(attn_fn, q, k, v, bias, warmup=3, iters=10):
     }
 
 
-def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystrom=False, sampling_divisor=3, device="cuda", dtype=torch.bfloat16):
+def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystrom=False, sampling_divisor=3, use_fp8=False, use_cueq=False, use_graph_buckets=False, device="cuda", dtype=torch.bfloat16):
     """Run comparison for one configuration."""
     print(f"\n{'='*80}")
-    print(f"Configuration: batch={batch}, N={N}, c_z={c_z}, c_hidden={c_hidden}, dtype={dtype}")
+    print(f"Configuration: batch={batch}, N={N}, c_z={c_z}, c_hidden={c_hidden}, dtype={dtype}"
+          + (f", FP8" if use_fp8 else "")
+          + (f", cuEquivariance" if use_cueq else "")
+          + (f", GraphBuckets" if use_graph_buckets else ""))
     print(f"{'='*80}")
+
+    # ── Initialize precision policy BEFORE constructing any modules ──────
+    if use_fp8:
+        try:
+            from precision_policy import PrecisionPolicy, set_precision_policy
+            policy = PrecisionPolicy(
+                use_fp8_transition=True,
+                default_dtype=dtype,
+                accumulate_dtype=torch.float32,
+            )
+            set_precision_policy(policy)
+            for w in policy.validate():
+                print(f"  [policy] {w}")
+        except ImportError:
+            print("  [warn] precision_policy not importable, FP8 disabled")
+            use_fp8 = False
     
     # Create test inputs (use bf16 for FA4 compatibility)
     torch.manual_seed(42)
@@ -122,7 +141,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
         transition_type="swiglu", transition_n=4, pair_dropout=0.0,
         fuse_projection_weights=False, inf=1e9,
-        use_fa4_triangle_attention=False, use_fast_triangle_multiplication=False))
+        use_fa4_triangle_attention=False, use_fast_triangle_multiplication=False,
+        use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
     # Don't abort — FA4 variants may survive even if baseline OOMs
     if r:
         print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms  Mem: {r['peak_memory_mb']:.0f} MB")
@@ -138,7 +159,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
         transition_type="swiglu", transition_n=4, pair_dropout=0.0,
         fuse_projection_weights=False, inf=1e9,
-        use_fa4_triangle_attention=True, use_fast_triangle_multiplication=False))
+        use_fa4_triangle_attention=True, use_fast_triangle_multiplication=False,
+        use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
     if r:
         su = _speedup("fa4")
         print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -151,7 +174,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         transition_type="swiglu", transition_n=4, pair_dropout=0.0,
         fuse_projection_weights=False, inf=1e9,
         use_fa4_triangle_attention=False, use_fast_triangle_multiplication=True,
-        use_cutedsl_triangle_multiplication=True))
+        use_cutedsl_triangle_multiplication=True,
+        use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
     if r:
         su = _speedup("fast_tmu_no_fa4")
         print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -164,7 +189,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         transition_type="swiglu", transition_n=4, pair_dropout=0.0,
         fuse_projection_weights=False, inf=1e9,
         use_fa4_triangle_attention=True, use_fast_triangle_multiplication=True,
-        use_cutedsl_triangle_multiplication=True))
+        use_cutedsl_triangle_multiplication=True,
+        use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
     if r:
         su = _speedup("fast_tmu")
         print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -185,7 +212,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
             use_nystrom_triangle_multiplication=nystrom,
-            triangle_sampling_divisor=sampling_divisor))
+            triangle_sampling_divisor=sampling_divisor,
+            use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
         if r:
             su = _speedup("nystrom_hodlr_no_fa4")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -201,7 +230,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             triangle_sketch_rank=sketch_rank, triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
             use_nystrom_triangle_multiplication=nystrom,
-            triangle_sampling_divisor=sampling_divisor))
+            triangle_sampling_divisor=sampling_divisor,
+            use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
         if r:
             su = _speedup("nystrom_hodlr")
             print(f"  Time: {r['mean_ms']:.2f} ± {r['std_ms']:.2f} ms"
@@ -225,7 +256,9 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             use_count_hodlr_triangle_multiplication=True,
             triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
-            use_nystrom_triangle_multiplication=False))
+            use_nystrom_triangle_multiplication=False,
+            use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
         if sad_block_no_fa4:
             # Manually set layer index since no PairFormerStack
             sad_block_no_fa4["output"]._bid = None  # we use the module, not output
@@ -246,19 +279,15 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
             use_count_hodlr_triangle_multiplication=True,
             triangle_count_hodlr_block_size=hodlr_block,
             triangle_count_hodlr_min_tokens=hodlr_min_tokens,
-            use_nystrom_triangle_multiplication=False))
+            use_nystrom_triangle_multiplication=False,
+            use_fp8_pair_transition=use_fp8,
+            use_cueq_triangle_multiplication=use_cueq))
         if sad_block_fa4:
             su = _speedup("sad_hodlr")
             print(f"  Time: {sad_block_fa4['mean_ms']:.2f} ± {sad_block_fa4['std_ms']:.2f} ms"
                   + (f"  Speedup: {su:.2f}x" if su else ""))
     
-    # Summary table
-    print(f"\n{'='*80}")
-    print("Summary")
-    print(f"{'='*80}")
-    print(f"{'Variant':<30} {'Time (ms)':<18} {'Speedup':<12} {'Memory (MB)':<12}")
-    print(f"{'-'*80}")
-    
+    # ── Variant display names (must be defined before graph-bucket section) ─
     variant_names = {
         "baseline": "Baseline",
         "fa4": "+ FA4 Only",
@@ -269,6 +298,47 @@ def run_comparison(batch=2, N=256, c_z=128, c_hidden=128, sketch_rank=128, nystr
         "sad_hodlr_no_fa4": "+ SAD-HODLR (no FA4)",
         "sad_hodlr": "+ SAD-HODLR + FA4",
     }
+
+    # ── CUDA Graph Bucketing benchmark ─────────────────────────────────
+    if use_graph_buckets and "fast_tmu" in results and results["fast_tmu"] is not None:
+        print(f"\n[Graph] CUDA Graph capture + replay (FastBMM+FA4, N={N})...")
+        try:
+            from graph_buckets import GraphBucketManager
+            mgr = GraphBucketManager(buckets=[N])
+            # Build a fresh module for graph capture
+            graph_block = PairformerBlockCute(
+                c_z=c_z, c_hidden_mul=c_hidden, c_hidden_pair_att=32, no_heads_pair=4,
+                transition_type="swiglu", transition_n=4, pair_dropout=0.0,
+                fuse_projection_weights=False, inf=1e9,
+                use_fa4_triangle_attention=True, use_fast_triangle_multiplication=True,
+                use_cutedsl_triangle_multiplication=True,
+                use_fp8_pair_transition=use_fp8,
+                use_cueq_triangle_multiplication=use_cueq,
+            ).to(device).eval()
+            # Capture
+            mgr.capture_for_pairformer_block(N, graph_block, c_z=c_z, dtype=dtype, warmup_iters=3)
+            # Benchmark replay
+            z_static = torch.randn(1, N, N, c_z, device=device, dtype=dtype)
+            pm_static = torch.ones(1, N, N, device=device, dtype=dtype)
+            replay_ms = mgr.bench_replay(N, iters=10, z=z_static, pair_mask=pm_static)
+            results["graph_bucket"] = {
+                "mean_ms": replay_ms, "std_ms": 0.0,
+                "peak_memory_mb": results["fast_tmu"]["peak_memory_mb"],
+            }
+            variant_names["graph_bucket"] = "+ GraphBucket (replay)"
+            su = _speedup("graph_bucket")
+            print(f"  Replay: {replay_ms:.2f} ms" + (f"  Speedup: {su:.2f}x" if su else ""))
+        except Exception as e:
+            print(f"  [warn] Graph bucket failed: {e}")
+            import traceback; traceback.print_exc()
+    
+    # Summary table (variant_names already defined above)
+    print(f"\n{'='*80}")
+    print("Summary")
+    print(f"{'='*80}")
+    print(f"{'Variant':<30} {'Time (ms)':<18} {'Speedup':<12} {'Memory (MB)':<12}")
+    print(f"{'-'*80}")
+    
     baseline_rt = results.get("baseline", {}).get("mean_ms", None)
     for name, label in variant_names.items():
         r = results.get(name)
@@ -296,6 +366,12 @@ def main():
                         help="Use spatial Nyström sampling instead of CountSketch")
     parser.add_argument("--sampling-divisor", type=int, default=3,
                         help="Nyström sampling divisor (M = ceil(N/div), default=3)")
+    parser.add_argument("--fp8", action="store_true",
+                        help="Enable FP8 for transition (feed-forward) GEMMs")
+    parser.add_argument("--cueq", action="store_true",
+                        help="Use cuEquivariance exact fused TMU backend")
+    parser.add_argument("--graph-buckets", action="store_true",
+                        help="Enable CUDA Graph bucketing (capture+replay)")
     parser.add_argument("--device", type=str, default="cuda", help="Device")
     parser.add_argument("--dtype", type=str, default="bfloat16", 
                         choices=["float32", "float16", "bfloat16"],
@@ -321,6 +397,9 @@ def main():
     if args.device == "cuda":
         print(f"GPU: {torch.cuda.get_device_name()}")
     print(f"Data Type: {args.dtype}")
+    print(f"FP8 Transition: {'ON' if args.fp8 else 'OFF'}")
+    print(f"cuEquivariance: {'ON' if args.cueq else 'OFF'}")
+    print(f"Graph Buckets: {'ON' if args.graph_buckets else 'OFF'}")
     print(f"Testing sequence lengths: {args.seq_lengths}")
     print("="*80)
     
@@ -337,6 +416,9 @@ def main():
                 sketch_rank=args.sketch_rank,
                 nystrom=args.nystrom,
                 sampling_divisor=args.sampling_divisor,
+                use_fp8=args.fp8,
+                use_cueq=args.cueq,
+                use_graph_buckets=args.graph_buckets,
                 device=args.device,
                 dtype=dtype,
             )
@@ -351,8 +433,8 @@ def main():
     print("\n" + "="*80)
     print("Final Summary: Speedup vs Baseline")
     print("="*80)
-    print(f"{'N':<10} {'FA4':<10} {'FastBMM':<10} {'+FA4':<10} {'Nys':<10} {'Nys+FA4':<10} {'SAD':<10} {'SAD+FA4':<10}")
-    print("-"*95)
+    print(f"{'N':<10} {'FA4':<10} {'FastBMM':<10} {'+FA4':<10} {'Nys':<10} {'Nys+FA4':<10} {'SAD':<10} {'SAD+FA4':<10} {'Graph':<10}")
+    print("-"*105)
     
     for N, results in all_results:
         if not results:
@@ -361,13 +443,13 @@ def main():
         bl = results.get("baseline", {}).get("mean_ms", None)
         def sp(key):
             r = results.get(key)
-            if r is None: return "  OOM"
+            if r is None: return "       —"
             if bl is None: return f"{r['mean_ms']:>6.0f}ms"
             return f"{bl/r['mean_ms']:.2f}x"
         print(f"{N:<10} {sp('fa4'):>8}  {sp('fast_tmu_no_fa4'):>8}  "
               f"{sp('fast_tmu'):>8}  {sp('nystrom_hodlr_no_fa4'):>8}  "
               f"{sp('nystrom_hodlr'):>8}  {sp('sad_hodlr_no_fa4'):>8}  "
-              f"{sp('sad_hodlr'):>8}")
+              f"{sp('sad_hodlr'):>8}  {sp('graph_bucket'):>8}")
     
     print("\nBenchmark complete!")
 

@@ -46,6 +46,10 @@ _SAMPLING_DIVISOR = 3    # M = ceil(N/divisor), adaptive to sequence length
 _USE_SAD_HODLR = False   # shifted anchor-dilated HODLR (deterministic, no variance)
 _SAD_DILATION = 4        # stride period for SAD-HODLR
 _SAD_ANCHOR_WIDTH = 16   # chain-boundary anchor width
+_USE_FP8_TRANSITION = False  # FP8 for transition (feed-forward) GEMMs only
+_USE_GRAPH_BUCKETS = False   # CUDA Graph bucketing for Pairformer blocks
+_GRAPH_BUCKET_SIZES = (512, 1024, 2048, 4096)  # default bucket sizes
+_USE_CUEQ = False            # cuEquivariance exact fused TMU backend
 _PAIRFORMER_CUDA_TIME_MS = 0.0  # accumulated GPU time across PairFormerStack calls
 
 def get_pairformer_time_ms() -> float:
@@ -92,6 +96,8 @@ class _PairBlockCuteAdapter(PairformerBlockCute):
             use_fast_triangle_multiplication=False,
             use_cutedsl_triangle_multiplication=False,
             use_count_hodlr_triangle_multiplication=False,
+            use_fp8_pair_transition=_USE_FP8_TRANSITION,
+            use_cueq_triangle_multiplication=_USE_CUEQ,
         )
 
     # Absorb use_triton_triangle_kernels (not used by our CuTe path).
@@ -180,8 +186,8 @@ def upgrade_tmu(root: nn.Module) -> None:
 
 
 def _patch_inference_runner() -> None:
-    """Wrap InferenceExperimentRunner.setup to call upgrade_tmu after load,
-    and patch PairFormerStack.forward with CUDA event timing."""
+    """Wrap InferenceExperimentRunner.setup to call upgrade_tmu and
+    upgrade_fp8_transitions after checkpoint load."""
     from openfold3.entry_points.experiment_runner import InferenceExperimentRunner
 
     _orig_setup = InferenceExperimentRunner.setup
@@ -189,6 +195,12 @@ def _patch_inference_runner() -> None:
     def _patched_setup(self):
         _orig_setup(self)
         upgrade_tmu(self.lightning_module)
+        if _USE_FP8_TRANSITION:
+            # Calibrate FP8 scales AFTER checkpoint load (uses real weights).
+            from precision_policy import get_precision_policy
+            policy = get_precision_policy()
+            n = policy.calibrate_module(self.lightning_module.model)
+            print(f"[openfoldkernels] FP8 calibrated {n} linear layers")
 
     InferenceExperimentRunner.setup = _patched_setup
 
@@ -209,6 +221,243 @@ def _patch_inference_runner() -> None:
         return s, z
 
     _PFS.forward = _timed_pfs_forward
+
+
+# ── FP8 upgrade: monkey-patch linear layers AFTER checkpoint load ───────────
+def _upgrade_fp8_transitions(root: torch.nn.Module) -> None:
+    """Phase 2b: monkey-patch pair and single transition linear layers to FP8.
+
+    Does NOT replace nn.Modules — only replaces each linear layer's forward()
+    with an FP8-accelerated version.  State dict keys stay identical so
+    checkpoint loading succeeds cleanly.
+    """
+    import torch
+    from openfold3.core.model.layers.transition import Transition
+    try:
+        from precision_policy import _linear_fp8, get_precision_policy
+    except ImportError:
+        print("[openfoldkernels] FP8 upgrade: precision_policy not available, skipping")
+        return
+
+    policy = get_precision_policy()
+    if not policy.fp8_enabled:
+        print("[openfoldkernels] FP8 upgrade: policy not fp8_enabled, skipping")
+        return
+
+    patched = 0
+    for name, module in root.named_modules():
+        if not isinstance(module, Transition):
+            continue
+
+        # Patch pair_transition linear layers (inside transition_mlp / swiglu)
+        for attr in dir(module):
+            if attr.startswith('_'):
+                continue
+            try:
+                sub = getattr(module, attr)
+            except Exception:
+                continue
+            if isinstance(sub, torch.nn.Linear):
+                _orig_fwd = sub.forward
+
+                def _make_fp8_forward(lin, orig_fwd):
+                    def _fp8_fwd(x):
+                        with policy.transition_fp8_context():
+                            return _linear_fp8(
+                                x, lin.weight, lin.bias,
+                                accumulate_dtype=policy.accumulate_dtype,
+                            )
+                    return _fp8_fwd
+
+                sub.forward = _make_fp8_forward(sub, _orig_fwd)
+                patched += 1
+
+        # Also recurse into sub-modules for SwiGLU's internal linear layers
+        for child_name, child in module.named_children():
+            for sub_attr in dir(child):
+                if sub_attr.startswith('_'):
+                    continue
+                try:
+                    sub = getattr(child, sub_attr)
+                except Exception:
+                    continue
+                if isinstance(sub, torch.nn.Linear):
+                    _orig_fwd = sub.forward
+                    def _make_fp8_forward(lin, orig_fwd):
+                        def _fp8_fwd(x):
+                            with policy.transition_fp8_context():
+                                return _linear_fp8(
+                                    x, lin.weight, lin.bias,
+                                    accumulate_dtype=policy.accumulate_dtype,
+                                )
+                        return _fp8_fwd
+                    sub.forward = _make_fp8_forward(sub, _orig_fwd)
+                    patched += 1
+
+    print(f"[openfoldkernels] FP8 upgrade: {patched} linear layers → FP8 (key-safe)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CUDA Graph capture — per-block (48 individual graphs)
+# ══════════════════════════════════════════════════════════════════════════════
+_GRAPH_MGR = None               # GraphBucketManager, keyed by (N, block_idx)
+_GRAPH_MIN_TOKENS = 128         # Only capture for N >= this (tiny N not worth it)
+_GRAPH_MAX_TOKENS = 384         # Skip for N > this (OOM risk: each graph holds
+                                # intermediates permanently; 48 blocks × 4 cycles
+                                # at N=587 = 68 GiB in private pools)
+
+
+def _patch_pairformer_stack_for_graph_buckets() -> None:
+    """Patch each PairformerBlockCute.forward with per-block CUDA Graph replay.
+
+    Captures one graph per block (×48 max) only when N is in [MIN, MAX].
+    Outside that range (or on OOM): silently falls back to eager.
+    """
+    global _GRAPH_MGR
+    import torch
+    try:
+        from graph_buckets import GraphBucketManager
+    except ImportError:
+        print("[openfoldkernels] graph_buckets not importable, graph bucketing DISABLED")
+        return
+
+    from pairformer_cute import PairformerBlockCute
+
+    _orig_block_forward = PairformerBlockCute.forward
+
+    def _make_graph_forward(orig_forward):
+        def _graph_block_forward(self, z, pair_mask, **kwargs):
+            N = int(z.shape[-2])
+            bid = getattr(self, '_graph_bid', id(self))
+            key = (N, bid)
+
+            # ── Skip if N outside capture range ───────────────────────
+            if N < _GRAPH_MIN_TOKENS or N > _GRAPH_MAX_TOKENS:
+                return orig_forward(self, z, pair_mask, **kwargs)
+
+            # ── Replay path ──────────────────────────────────────────
+            if _GRAPH_MGR is not None and _GRAPH_MGR.has_bucket(key):
+                try:
+                    return _GRAPH_MGR.replay(key, z=z, pair_mask=pair_mask)
+                except RuntimeError:
+                    _GRAPH_MGR._entries.pop(key, None)  # purge broken graph
+
+            # ── Eager path ───────────────────────────────────────────
+            result = orig_forward(self, z, pair_mask, **kwargs)
+
+            # ── Capture (one-time per block per N) ───────────────────
+            if _GRAPH_MGR is not None and not _GRAPH_MGR.has_bucket(key):
+                try:
+                    def _capture_fn(z, pair_mask):
+                        return orig_forward(self, z, pair_mask, **kwargs)
+
+                    _GRAPH_MGR.capture_for_module(
+                        bucket_N=key,
+                        forward_fn=_capture_fn,
+                        example_kwargs={
+                            "z": z.clone(),
+                            "pair_mask": pair_mask.clone(),
+                        },
+                        warmup_iters=0,
+                        output_is_tuple=False,
+                    )
+                    # Quick test-replay to verify
+                    _GRAPH_MGR.replay(key, z=z.clone(), pair_mask=pair_mask.clone())
+                    torch.cuda.synchronize()
+                except (RuntimeError, torch.OutOfMemoryError):
+                    _GRAPH_MGR._entries.pop(key, None)
+                    torch.cuda.empty_cache()
+
+            return result
+        return _graph_block_forward
+
+    PairformerBlockCute.forward = _make_graph_forward(_orig_block_forward)
+
+    # ── Set block indices for stable graph keys ───────────────────────
+    import openfold3.core.model.latent.pairformer as _pf
+    _orig_pfs_init = _pf.PairFormerStack.__init__
+
+    def _patched_pfs_init_for_graph(self, *args, **kwargs):
+        _orig_pfs_init(self, *args, **kwargs)
+        for i, block in enumerate(self.blocks):
+            if isinstance(block, PairformerBlockCute):
+                block._graph_bid = i
+
+    _pf.PairFormerStack.__init__ = _patched_pfs_init_for_graph
+
+    print(f"[openfoldkernels] Per-block CUDA Graph capture ENABLED "
+          f"(range: {_GRAPH_MIN_TOKENS}–{_GRAPH_MAX_TOKENS} tokens)")
+
+
+def _patch_pairformer_block_for_fp8() -> None:
+    """Monkey-patch openfold3 transition layers to use FP8 GEMMs in-place.
+
+    Instead of replacing entire modules (which breaks state-dict key names),
+    we patch the _transition() methods of SwiGLUTransition and ReLUTransition
+    so the linear layers use FP8 when the precision policy says so.
+
+    The module structure, parameter names, and state-dict keys are identical
+    to the original — checkpoint loading works without modification.
+    """
+    import torch.nn.functional as F
+    try:
+        from precision_policy import get_precision_policy, _linear_fp8
+    except ImportError:
+        print("[openfoldkernels] precision_policy not importable, FP8 transitions DISABLED")
+        return
+
+    # ── Patch SwiGLUTransition._transition ──────────────────────────────
+    from openfold3.core.model.layers.transition import SwiGLUTransition as _SwGLU
+    _orig_swiglu_transition = _SwGLU._transition
+
+    def _fp8_swiglu_transition(self, x, mask=None):
+        policy = get_precision_policy()
+        if not policy.fp8_enabled:
+            return _orig_swiglu_transition(self, x, mask=mask)
+
+        x = self.layer_norm(x)
+        with policy.transition_fp8_context():
+            x_a = _linear_fp8(x, self.swiglu.linear_a.weight, self.swiglu.linear_a.bias,
+                              accumulate_dtype=policy.accumulate_dtype)
+            x_b = _linear_fp8(x, self.swiglu.linear_b.weight, self.swiglu.linear_b.bias,
+                              accumulate_dtype=policy.accumulate_dtype)
+            x = F.silu(x_a) * x_b
+            x = _linear_fp8(x, self.linear_out.weight, self.linear_out.bias,
+                            accumulate_dtype=policy.accumulate_dtype)
+        if mask is not None:
+            x = x * mask
+        return x
+
+    _SwGLU._transition = _fp8_swiglu_transition
+
+    # ── Patch ReLUTransition._transition ────────────────────────────────
+    try:
+        from openfold3.core.model.layers.transition import ReLUTransition as _ReLU
+        _orig_relu_transition = _ReLU._transition
+
+        def _fp8_relu_transition(self, x, mask=None):
+            policy = get_precision_policy()
+            if not policy.fp8_enabled:
+                return _orig_relu_transition(self, x, mask=mask)
+
+            x = self.layer_norm(x)
+            linear_in = self.transition_mlp.layers[0][0]
+            linear_out = self.transition_mlp.linear_out
+            with policy.transition_fp8_context():
+                x = _linear_fp8(x, linear_in.weight, linear_in.bias,
+                                accumulate_dtype=policy.accumulate_dtype)
+                x = F.relu(x)
+                x = _linear_fp8(x, linear_out.weight, linear_out.bias,
+                                accumulate_dtype=policy.accumulate_dtype)
+            if mask is not None:
+                x = x * mask
+            return x
+
+        _ReLU._transition = _fp8_relu_transition
+    except ImportError:
+        pass  # ReLUTransition may not exist in all configurations
+
+    print("[openfoldkernels] Transition layers → FP8 GEMM patched (in-place, no state-dict changes)")
 
 
 def _patch_pairformer_stack_init() -> None:
@@ -244,6 +493,12 @@ def apply(
     use_sad_hodlr: bool = False,
     sad_dilation: int = 4,
     sad_anchor_width: int = 16,
+    use_fp8_transition: bool = False,
+    use_graph_buckets: bool = False,
+    graph_bucket_sizes: tuple = (512, 1024, 2048, 4096),
+    graph_min_tokens: int = 128,
+    graph_max_tokens: int = 384,
+    use_cueq: bool = False,
 ) -> None:
     """Phase 1: patch PairBlock for FA4 attention, and queue TMU upgrade.
 
@@ -252,6 +507,9 @@ def apply(
     global _USE_FA4, _USE_COUNT_HODLR, _SKETCH_RANK, _HODLR_BLOCK, _HODLR_MIN_TOKENS
     global _USE_NYSTROM, _SAMPLING_DIVISOR
     global _USE_SAD_HODLR, _SAD_DILATION, _SAD_ANCHOR_WIDTH
+    global _USE_FP8_TRANSITION, _USE_GRAPH_BUCKETS, _GRAPH_BUCKET_SIZES
+    global _GRAPH_MIN_TOKENS, _GRAPH_MAX_TOKENS
+    global _USE_CUEQ
     _USE_FA4 = use_fa4
     _USE_COUNT_HODLR = use_count_hodlr
     _SKETCH_RANK = sketch_rank
@@ -262,6 +520,45 @@ def apply(
     _USE_SAD_HODLR = use_sad_hodlr
     _SAD_DILATION = sad_dilation
     _SAD_ANCHOR_WIDTH = sad_anchor_width
+    _USE_FP8_TRANSITION = use_fp8_transition
+    _USE_GRAPH_BUCKETS = use_graph_buckets
+    _GRAPH_BUCKET_SIZES = graph_bucket_sizes
+    _GRAPH_MIN_TOKENS = graph_min_tokens
+    _GRAPH_MAX_TOKENS = graph_max_tokens
+    _USE_CUEQ = use_cueq
+
+    # ── Initialize precision policy ──────────────────────────────────────
+    if use_fp8_transition:
+        import torch
+        try:
+            from precision_policy import PrecisionPolicy, set_precision_policy
+            policy = PrecisionPolicy(
+                use_fp8_transition=True,
+                default_dtype=torch.bfloat16,
+                accumulate_dtype=torch.float32,
+            )
+            set_precision_policy(policy)
+            warnings_list = policy.validate()
+            for w in warnings_list:
+                print(f"[openfoldkernels] PrecisionPolicy warning: {w}")
+            print(f"[openfoldkernels] PrecisionPolicy: FP8 transitions ENABLED "
+                  f"(fp8_dtype={policy.fp8_dtype}, accumulate={policy.accumulate_dtype})")
+        except ImportError:
+            _USE_FP8_TRANSITION = False
+            print("[openfoldkernels] PrecisionPolicy: not available, FP8 transitions DISABLED")
+
+    # ── Initialize GraphBucketManager ────────────────────────────────────
+    global _GRAPH_MGR
+    if use_graph_buckets:
+        try:
+            from graph_buckets import GraphBucketManager
+            _GRAPH_MGR = GraphBucketManager(buckets=list(graph_bucket_sizes))
+            print(f"[openfoldkernels] GraphBucketManager initialized: "
+                  f"buckets={_GRAPH_MGR.buckets}")
+        except ImportError:
+            _USE_GRAPH_BUCKETS = False
+            _GRAPH_MGR = None
+            print("[openfoldkernels] graph_buckets not importable, graph bucketing DISABLED")
 
     import openfold3.core.model.latent.base_blocks as _bb
     import openfold3.core.model.latent.pairformer as _pf
@@ -275,9 +572,19 @@ def apply(
 
     _patch_inference_runner()
 
+    # ── Full-stack CUDA Graph capture (all 48 blocks) ───
+    # Placed AFTER _patch_inference_runner so it replaces the timer patch
+    # with a graph-enabled forward that also does wall-clock timing.
+    if use_graph_buckets and _GRAPH_MGR is not None:
+        _patch_pairformer_stack_for_graph_buckets()
+
     # ── Patch PairFormerStack.__init__ to auto-set TMU layer indices ────
     if use_sad_hodlr:
         _patch_pairformer_stack_init()
+
+    # ── Patch PairformerBlock for FP8 single-transition ──────────────────
+    if use_fp8_transition:
+        _patch_pairformer_block_for_fp8()
 
     if use_sad_hodlr:
         mode = f"V2+SAD-HODLR(d={sad_dilation}, anchors={sad_anchor_width})"
@@ -287,7 +594,13 @@ def apply(
         mode = "V2+HODLR (CountSketch channels)"
     else:
         mode = "V2 (exact BMM)"
+    fp8_str = "+FP8-transition" if use_fp8_transition else ""
+    cueq_str = "+cuEquivariance" if use_cueq else ""
+    graph_str = "+GraphBuckets" if use_graph_buckets else ""
+    if use_graph_buckets:
+        graph_str += f"(N={graph_min_tokens}..{graph_max_tokens})"
     print(
         f"[openfoldkernels] PairBlock → FA4 attention patched. "
-        f"TMU → {mode} (activates HODLR when N_tokens >= {hodlr_min_tokens})"
+        f"TMU → {mode}{fp8_str}{cueq_str}{graph_str} "
+        f"(activates HODLR when N_tokens >= {hodlr_min_tokens})"
     )

@@ -19,6 +19,14 @@ import openfold3.core.config.default_linear_init_config as lin_init
 from openfold3.core.model.layers.transition import ReLUTransitionLayer, Transition
 from openfold3.core.model.primitives import LayerNorm, Linear, SwiGLU
 
+# ── FP8 transition support (optional, graceful if not importable) ────────────
+try:
+    from precision_policy import get_precision_policy, _linear_fp8, _FP8_AVAILABLE
+except ImportError:
+    _FP8_AVAILABLE = False
+    get_precision_policy = None  # type: ignore[assignment]
+    _linear_fp8 = None  # type: ignore[assignment]
+
 
 def _resolve_tensorop_gemm():
     for module_name in (
@@ -178,7 +186,10 @@ def _linear_cutedsl(x: torch.Tensor, linear: Linear) -> torch.Tensor:
 
 
 class ReLUTransitionV2(Transition):
-    """ReLU transition with an optional CuTeDSL linear path."""
+    """ReLU transition with optional CuTeDSL and FP8 linear paths.
+
+    Priority: FP8 > CuTeDSL > standard torch.
+    """
 
     def __init__(
         self,
@@ -186,12 +197,14 @@ class ReLUTransitionV2(Transition):
         n: int,
         linear_init_params: ConfigDict = lin_init.relu_transition_init,
         use_cutedsl_linear: bool = False,
+        use_fp8_linear: bool = False,
     ):
         super().__init__()
 
         self.c_in = c_in
         self.n = n
         self.use_cutedsl_linear = use_cutedsl_linear and _CUTE_TRANSITION_AVAILABLE
+        self.use_fp8_linear = use_fp8_linear and _FP8_AVAILABLE
 
         self.layer_norm = LayerNorm(self.c_in)
         self.transition_mlp = ReLUTransitionLayer(
@@ -206,6 +219,25 @@ class ReLUTransitionV2(Transition):
 
         linear_in = self.transition_mlp.layers[0][0]
         linear_out = self.transition_mlp.linear_out
+
+        # 1. FP8 path (highest priority for transition GEMMs)
+        if self.use_fp8_linear and _linear_fp8 is not None:
+            policy = get_precision_policy()
+            if policy.fp8_enabled:
+                with policy.transition_fp8_context():
+                    x = _linear_fp8(
+                        x, linear_in.weight, linear_in.bias,
+                        accumulate_dtype=policy.accumulate_dtype,
+                    )
+                    x = F.relu(x)
+                    x = _linear_fp8(
+                        x, linear_out.weight, linear_out.bias,
+                        accumulate_dtype=policy.accumulate_dtype,
+                    )
+                    x = x * mask
+                    return x
+
+        # 2. CuTeDSL path
         if _can_use_cutedsl_linear(x, linear_in, self.use_cutedsl_linear):
             x = _linear_cutedsl(x, linear_in)
             x = F.relu(x)
@@ -213,11 +245,15 @@ class ReLUTransitionV2(Transition):
             x = x * mask
             return x
 
+        # 3. Standard torch path
         return self.transition_mlp(x=x, mask=mask)
 
 
 class SwiGLUTransitionV2(Transition):
-    """SwiGLU transition with an optional CuTeDSL linear path."""
+    """SwiGLU transition with optional CuTeDSL and FP8 linear paths.
+
+    Priority: FP8 > CuTeDSL > standard torch.
+    """
 
     def __init__(
         self,
@@ -225,12 +261,14 @@ class SwiGLUTransitionV2(Transition):
         n: int,
         linear_init_params: ConfigDict = lin_init.swiglu_transition_init,
         use_cutedsl_linear: bool = False,
+        use_fp8_linear: bool = False,
     ):
         super().__init__()
 
         self.c_in = c_in
         self.n = n
         self.use_cutedsl_linear = use_cutedsl_linear and _CUTE_TRANSITION_AVAILABLE
+        self.use_fp8_linear = use_fp8_linear and _FP8_AVAILABLE
 
         self.layer_norm = LayerNorm(self.c_in)
         self.swiglu = SwiGLU(
@@ -247,6 +285,28 @@ class SwiGLUTransitionV2(Transition):
     def _transition(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         x = self.layer_norm(x)
 
+        # 1. FP8 path (highest priority for transition GEMMs)
+        if self.use_fp8_linear and _linear_fp8 is not None:
+            policy = get_precision_policy()
+            if policy.fp8_enabled:
+                with policy.transition_fp8_context():
+                    x_a = _linear_fp8(
+                        x, self.swiglu.linear_a.weight, self.swiglu.linear_a.bias,
+                        accumulate_dtype=policy.accumulate_dtype,
+                    )
+                    x_b = _linear_fp8(
+                        x, self.swiglu.linear_b.weight, self.swiglu.linear_b.bias,
+                        accumulate_dtype=policy.accumulate_dtype,
+                    )
+                    x = F.silu(x_a) * x_b
+                    x = _linear_fp8(
+                        x, self.linear_out.weight, self.linear_out.bias,
+                        accumulate_dtype=policy.accumulate_dtype,
+                    )
+                    x = x * mask
+                    return x
+
+        # 2. CuTeDSL path
         can_use_cutedsl = (
             _can_use_cutedsl_linear(x, self.swiglu.linear_a, self.use_cutedsl_linear)
             and _can_use_cutedsl_linear(x, self.swiglu.linear_b, self.use_cutedsl_linear)
@@ -262,6 +322,7 @@ class SwiGLUTransitionV2(Transition):
             x = x * mask
             return x
 
+        # 3. Standard torch path
         x = self.swiglu(x)
         x = self.linear_out(x)
         x = x * mask

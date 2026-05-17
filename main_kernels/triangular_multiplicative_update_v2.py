@@ -66,6 +66,18 @@ except Exception:
 	TensorOpGemm = None
 	_CUTE_TRI_MUL_AVAILABLE = False
 
+# ── cuEquivariance exact fused TMU (optional backend) ─────────────────────
+try:
+	import cuequivariance_torch as _cueq
+	import cuequivariance_ops_torch as _cueq_ops  # compiled kernel library
+	from cuequivariance_torch import triangle_multiplicative_update as _cueq_tmu
+	_CUEQ_AVAILABLE = True
+except ImportError:
+	_cueq = None
+	_cueq_ops = None
+	_cueq_tmu = None
+	_CUEQ_AVAILABLE = False
+
 _CUTEDSL_GEMM_CACHE = {}
 _CUTEDSL_ATOM_LAYOUT_MNK = (2, 2, 1)
 
@@ -171,6 +183,8 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		sad_anchor_width: int = 16,
 		layer_idx: int = -1,
 		total_tmu_layers: int = 0,
+		# cuEquivariance exact fused backend
+		use_cueq: bool = False,
 	):
 		super().__init__()
 		self.c_z = c_z
@@ -190,6 +204,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		self.sad_anchor_width = sad_anchor_width
 		self.layer_idx = layer_idx
 		self.total_tmu_layers = total_tmu_layers
+		self.use_cueq = use_cueq and _CUEQ_AVAILABLE
 		self.last_combine_backend = "uninitialized"
 
 		if self.use_prepacked_bmm and not self.use_bmm:
@@ -528,6 +543,31 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		# z: [*, N, N, C_z]
 		if mask is None:
 			mask = z.new_ones(z.shape[:-1])
+
+		# === cuEquivariance exact fused TMU (highest priority) ================
+		if (self.use_cueq or use_cueq_triangle_kernels) and _CUEQ_AVAILABLE:
+			self.last_combine_backend = "cuequivariance"
+			direction = "outgoing" if self.outgoing else "incoming"
+			return _cueq_tmu(
+				x=z,
+				direction=direction,
+				mask=mask,
+				norm_in_weight=self.layer_norm_in.weight,
+				norm_in_bias=self.layer_norm_in.bias,
+				p_in_weight=self.linear_ab_p.weight,
+				p_in_bias=self.linear_ab_p.bias,
+				g_in_weight=self.linear_ab_g.weight,
+				g_in_bias=self.linear_ab_g.bias,
+				norm_out_weight=self.layer_norm_out_exact.weight if self.layer_norm_out_exact is not None else self.layer_norm_out.weight,
+				norm_out_bias=self.layer_norm_out_exact.bias if self.layer_norm_out_exact is not None else self.layer_norm_out.bias,
+				p_out_weight=self.linear_z_exact.weight if self.linear_z_exact is not None else self.linear_z.weight,
+				p_out_bias=self.linear_z_exact.bias if self.linear_z_exact is not None else self.linear_z.bias,
+				g_out_weight=self.linear_g.weight,
+				g_out_bias=self.linear_g.bias,
+			)
+
+		# =====================================================================
+
 		mask = mask.unsqueeze(-1)
 
 		z_norm = self.layer_norm_in(z)
