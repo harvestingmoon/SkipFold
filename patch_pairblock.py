@@ -397,8 +397,12 @@ def _patch_pairformer_block_for_torch_compile() -> None:
 # ── Warm-start recycling ─────────────────────────────────────────────────
 def _apply_warmstart_recycling(root: torch.nn.Module) -> None:
     """Skip early blocks in later recycling iterations (trunk only)."""
-    from recycle_pipeline import apply_warmstart_recycling
-    apply_warmstart_recycling(skip_schedule=(0, 12, 24, 24))
+    model = getattr(root, "model", root)
+    trunk_stack = getattr(model, "pairformer_stack", None)
+    if trunk_stack is not None:
+        trunk_stack._warmstart_enabled = True
+        print("[openfoldkernels] Warm-start enabled on trunk PairFormerStack "
+              f"({len(trunk_stack.blocks)} blocks)")
 
 
 # ── FP8 upgrade: monkey-patch linear layers AFTER checkpoint load ───────────

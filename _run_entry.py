@@ -120,7 +120,12 @@ if __name__ == "__main__":
     from openfold3.run_openfold import predict
 
     os.makedirs(output_dir, exist_ok=True)
-
+    # ── optional num_recycles override (for Pareto baseline) ─────────────
+    num_recycles_override = os.environ.get("OF3_NUM_RECYCLES", "")
+    if num_recycles_override.strip():
+        num_recycles_override = int(num_recycles_override)
+    else:
+        num_recycles_override = None
     effective_runner_yaml = None
     if runner_yaml is not None:
         with open(runner_yaml) as f:
@@ -135,6 +140,10 @@ if __name__ == "__main__":
         runner_cfg.setdefault("model_update", {}).setdefault("custom", {}).setdefault(
             "architecture", {}
         ).setdefault("heads", {})["per_sample_token_cutoff"] = per_sample_token_cutoff
+    if num_recycles_override is not None:
+        runner_cfg.setdefault("model_update", {}).setdefault("custom", {}).setdefault(
+            "architecture", {}
+        ).setdefault("shared", {})["num_recycles"] = num_recycles_override
     effective_runner_yaml = Path(output_dir) / "_openfoldkernels_runner.yaml"
     with open(effective_runner_yaml, "w") as f:
         yaml.safe_dump(runner_cfg, f, sort_keys=False)

@@ -50,6 +50,19 @@ def apply_warmstart_recycling(
         inplace_safe=False,
         _mask_trans=True,
     ):
+        # Only activate on large stacks (trunk = 48 blocks).
+        # Small stacks (MSA, template, head = 2-8 blocks) run unmodified.
+        if len(self.blocks) < 20:
+            return _orig_forward(
+                self, s=s, z=z, single_mask=single_mask, pair_mask=pair_mask,
+                chunk_size=chunk_size,
+                use_deepspeed_evo_attention=use_deepspeed_evo_attention,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_triton_triangle_kernels=use_triton_triangle_kernels,
+                use_lma=use_lma, inplace_safe=inplace_safe,
+                _mask_trans=_mask_trans,
+            )
+
         # Per-stack counter — scoped to this PairFormerStack instance
         if not hasattr(self, '_warmstart_count'):
             self._warmstart_count = 0
