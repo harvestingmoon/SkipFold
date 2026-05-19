@@ -14,3 +14,48 @@ bash run_pairformer_stack.sh "128,256,384" 1 5 5
 
 cd /home/ubuntu/openfold-3/openfoldkernels/tests
 bash run_pairformer.sh "128,256,384,512,1024" 1 128 128 true 5 true true false
+
+
+# small protein
+
+
+cd /home/ubuntu/openfold-3/openfoldkernels && \
+OF3_USE_FA4=false \
+OF3_USE_HODLR=false \
+OF3_USE_CUEQ=false \
+OF3_USE_GRAPH_BUCKETS=false \
+OF3_USE_FP8_TRANSITION=false \
+OF3_MSA_SERVER=false \
+OF3_OUTPUT=/home/ubuntu/openfold-3/openfoldkernels/openfold_output_small_baseline \
+bash run_openfold_kernels.sh /home/ubuntu/openfold-3/openfoldkernels/casp16_ablation/queries/T0244s2.json
+
+cd /home/ubuntu/openfold-3/openfoldkernels && \
+OF3_USE_CUEQ=true \
+OF3_USE_GRAPH_BUCKETS=true \
+OF3_GRAPH_MODE=superblock \
+OF3_SUPERBLOCK_SIZE=4 \
+OF3_GRAPH_MIN_TOKENS=128 \
+OF3_GRAPH_MAX_TOKENS=2048 \
+OF3_MSA_SERVER=false \
+OF3_OUTPUT=/home/ubuntu/openfold-3/openfoldkernels/openfold_output_small_superblock_v3 \
+bash run_openfold_kernels.sh /home/ubuntu/openfold-3/openfoldkernels/casp16_ablation/queries/T0244s2.json
+
+
+# big protein 
+cd /home/ubuntu/openfold-3/openfoldkernels && \
+cd /home/ubuntu/openfold-3/openfoldkernels && \
+OF3_USE_FA4=true \
+OF3_USE_HODLR=false \
+OF3_USE_CUEQ=true \
+OF3_USE_GRAPH_BUCKETS=true \
+OF3_GRAPH_MODE=superblock \
+OF3_SUPERBLOCK_SIZE=4 \
+OF3_GRAPH_MIN_TOKENS=128 \
+OF3_GRAPH_MAX_TOKENS=2048 \
+OF3_PRECISION=bf16-mixed \
+OF3_CHUNK_SIZE=none \
+OF3_PER_SAMPLE_TOKEN_CUTOFF=0 \
+OF3_MSA_SERVER=false \
+OF3_OUTPUT=/home/ubuntu/openfold-3/openfoldkernels/openfold_output_large_fa4_cueq_superblock_bf16_per_sample_fixed \
+bash run_openfold_kernels.sh \
+/home/ubuntu/openfold-3/openfoldkernels/casp16_ablation/queries/T0271s6.json

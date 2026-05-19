@@ -22,3 +22,7 @@ profile_baseline/
 speed.txt
 RESULTS.txt
 accuracy_test.txt
+openfold_output_*/
+IDEAS.txt
+COMMANDS.txt
+suggestions.txt

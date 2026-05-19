@@ -26,14 +26,17 @@ _FA4_AVAILABLE = _CUTE_FLASH_BIAS_AVAILABLE
 
 
 def _fa4_dtype_ok(dtype: torch.dtype, c_hidden: int) -> bool:
-    if dtype == torch.float32:
-        return c_hidden <= 32 and c_hidden % 4 == 0
-    return c_hidden <= 256 and c_hidden % 8 == 0
+    return dtype in (torch.float16, torch.bfloat16) and c_hidden <= 256 and c_hidden % 8 == 0
 
 
+@torch.compiler.disable
 def _tensor_cache_key(tensor: torch.Tensor | None):
     if tensor is None:
         return None
+    try:
+        version = tensor._version
+    except RuntimeError:
+        version = 0
     return (
         tensor.data_ptr(),
         tensor.storage_offset(),
@@ -41,7 +44,7 @@ def _tensor_cache_key(tensor: torch.Tensor | None):
         tuple(tensor.stride()),
         tensor.dtype,
         tensor.device,
-        tensor._version if hasattr(tensor, '_version') else 0,
+        version,
     )
 
 

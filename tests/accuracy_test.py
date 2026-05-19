@@ -98,6 +98,10 @@ CONFIGS = [
                 "OF3_USE_SAD_HODLR": "false",
                 "OF3_USE_CUEQ": "true",
                 "OF3_USE_GRAPH_BUCKETS": "true",
+                "OF3_GRAPH_MIN_TOKENS": "128",
+                "OF3_GRAPH_MAX_TOKENS": "2048",
+                "OF3_GRAPH_MODE": "per-block",
+                "OF3_SUPERBLOCK_SIZE": "4",
                 "OF3_USE_FP8_TRANSITION": "false"},
     },
     {
@@ -109,6 +113,10 @@ CONFIGS = [
                 "OF3_USE_SAD_HODLR": "false",
                 "OF3_USE_CUEQ": "true",
                 "OF3_USE_GRAPH_BUCKETS": "true",
+                "OF3_GRAPH_MIN_TOKENS": "128",
+                "OF3_GRAPH_MAX_TOKENS": "2048",
+                "OF3_GRAPH_MODE": "per-block",
+                "OF3_SUPERBLOCK_SIZE": "4",
                 "OF3_USE_FP8_TRANSITION": "true",
                 "OF3_PROFILE": "true"},
     },
@@ -204,6 +212,8 @@ def run_config(
           f"SAD-d={config['env'].get('OF3_SAD_DILATION','?')}  "
           f"CUEQ={config['env'].get('OF3_USE_CUEQ','?')}  "
           f"Graph={config['env'].get('OF3_USE_GRAPH_BUCKETS','?')}  "
+            f"GraphMode={config['env'].get('OF3_GRAPH_MODE','?')}  "
+            f"GraphRange={config['env'].get('OF3_GRAPH_MIN_TOKENS','?')}..{config['env'].get('OF3_GRAPH_MAX_TOKENS','?')}  "
           f"FP8={config['env'].get('OF3_USE_FP8_TRANSITION','?')}")
     print(f"      output: {out_dir}")
     sys.stdout.flush()
@@ -699,11 +709,23 @@ def main():
 
             # Read PairFormer CUDA timing if available
             pf_time_s = None
+            pf_trunk_s = None
+            pf_head_s = None
+            pf_trunk_first_s = None
+            pf_trunk_replay_s = None
             pf_json = results_dir / "pairformer_timing.json"
             if pf_json.exists():
                 try:
                     with open(pf_json) as f:
-                        pf_time_s = json.load(f).get("pairformer_cuda_time_s")
+                        pf_data = json.load(f)
+                    pf_time_s = pf_data.get("pairformer_cuda_time_s")
+                    scopes = pf_data.get("pairformer_scopes", {})
+                    trunk = scopes.get("trunk", {})
+                    head = scopes.get("head", {})
+                    pf_trunk_s = trunk.get("total_s")
+                    pf_head_s = head.get("total_s")
+                    pf_trunk_first_s = trunk.get("first_call_s")
+                    pf_trunk_replay_s = trunk.get("replay_avg_s")
                 except Exception:
                     pass
 
@@ -711,10 +733,23 @@ def main():
                 "cif": cif_path,
                 "plddt": plddt,
                 "pf_cuda_s": pf_time_s,
+                "pf_trunk_s": pf_trunk_s,
+                "pf_head_s": pf_head_s,
+                "pf_trunk_first_s": pf_trunk_first_s,
+                "pf_trunk_replay_s": pf_trunk_replay_s,
                 "done": success,
             }
 
-            pf_str = f"  PF={pf_time_s:.1f}s" if pf_time_s is not None else ""
+            pf_parts = []
+            if pf_time_s is not None:
+                pf_parts.append(f"PF={pf_time_s:.1f}s")
+            if pf_trunk_s is not None:
+                pf_parts.append(f"trunk={pf_trunk_s:.1f}s")
+            if pf_head_s is not None:
+                pf_parts.append(f"head={pf_head_s:.1f}s")
+            if pf_trunk_replay_s is not None:
+                pf_parts.append(f"trunk_replay={pf_trunk_replay_s:.1f}s")
+            pf_str = "  " + "  ".join(pf_parts) if pf_parts else ""
             pstr = f"pLDDT={plddt:.2f}" if plddt is not None else "pLDDT=N/A"
             print(f"    {'✓' if success else '✗'} {cfg['label']} — {pstr}{pf_str}")
             first_config = False

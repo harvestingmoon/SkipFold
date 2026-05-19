@@ -252,7 +252,7 @@ class GraphBucketManager:
         blocks: List[nn.Module],
         c_s: int,
         c_z: int,
-        batch_size: int = 1,
+        leading_shape: Tuple[int, ...] = (1,),
         dtype: torch.dtype = torch.bfloat16,
         warmup_iters: int = 3,
         inplace_safe: bool = False,
@@ -277,8 +277,8 @@ class GraphBucketManager:
                 Single channel dimension.
             c_z:
                 Pair channel dimension.
-            batch_size:
-                Batch size for example inputs (default 1).
+            leading_shape:
+                Leading batch/sample dimensions for example inputs.
             dtype:
                 Data type for example inputs.
             warmup_iters:
@@ -292,18 +292,26 @@ class GraphBucketManager:
             return  # already captured
 
         # Extract the actual sequence length from the bucket key.
-        # The key may be a tuple (N, start, end) when capturing superblocks.
+        # Superblock capture keys may encode owner id, batch size, and block range.
         if isinstance(bucket_N, tuple):
-            actual_N = bucket_N[0]
+            if len(bucket_N) >= 6 and bucket_N[0] == "superblock":
+                actual_N = bucket_N[3]
+            else:
+                actual_N = bucket_N[0]
         else:
             actual_N = bucket_N
 
         device = next(blocks[0].parameters()).device
 
-        s = torch.randn(batch_size, actual_N, c_s, device=device, dtype=dtype) * 0.1
-        z = torch.randn(batch_size, actual_N, actual_N, c_z, device=device, dtype=dtype) * 0.1
-        single_mask = torch.ones(batch_size, actual_N, device=device, dtype=dtype)
-        pair_mask = torch.ones(batch_size, actual_N, actual_N, device=device, dtype=dtype)
+        s_shape = (*leading_shape, actual_N, c_s)
+        z_shape = (*leading_shape, actual_N, actual_N, c_z)
+        mask_shape = (*leading_shape, actual_N)
+        pair_mask_shape = (*leading_shape, actual_N, actual_N)
+
+        s = torch.randn(*s_shape, device=device, dtype=dtype) * 0.1
+        z = torch.randn(*z_shape, device=device, dtype=dtype) * 0.1
+        single_mask = torch.ones(*mask_shape, device=device, dtype=dtype)
+        pair_mask = torch.ones(*pair_mask_shape, device=device, dtype=dtype)
 
         def _superblock_forward(s, z, single_mask, pair_mask):
             for block in blocks:

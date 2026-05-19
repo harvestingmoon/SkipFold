@@ -74,11 +74,17 @@ class PairformerBlockCute(nn.Module):
         triangle_sad_anchor_width: int = 16,
         # cuEquivariance exact fused TMU backend
         use_cueq_triangle_multiplication: bool = False,
+        # Parallel TMU: both TMUs read the same input z (not sequential)
+        use_parallel_tmu: bool = False,
+        # Persistent pair buffer: pre-allocate and reuse GPU memory
+        use_persistent_buffer: bool = False,
     ):
         super().__init__()
 
         self.use_fast_triangle_multiplication = use_fast_triangle_multiplication
         self.use_count_hodlr_triangle_multiplication = use_count_hodlr_triangle_multiplication
+        self.use_parallel_tmu = use_parallel_tmu
+        self.use_persistent_buffer = use_persistent_buffer
 
         if self.use_fast_triangle_multiplication:
             self.tri_mul_out = TriangularMultiplicationOutgoingV2(
@@ -184,6 +190,54 @@ class PairformerBlockCute(nn.Module):
 
         self.ps_dropout_row_layer = DropoutRowwise(pair_dropout)
 
+    def tri_mul_out_in_parallel(
+        self,
+        z: torch.Tensor,
+        pair_mask: torch.Tensor,
+        inplace_safe: bool,
+        use_cueq_triangle_kernels: bool = False,
+    ) -> torch.Tensor:
+        """Parallel TMU: both outgoing and incoming read the same original z.
+
+        This relaxes the sequential dependency between TMU_out and TMU_in.
+        Instead of TMU_in reading z after TMU_out has modified it, both TMUs
+        read the unmodified z and their residual updates are summed.
+        At inference, both TMU calls can overlap on separate CUDA streams.
+        """
+        stream_out = torch.cuda.Stream()
+        stream_in = torch.cuda.Stream()
+
+        with torch.cuda.stream(stream_out):
+            update_out = self.tri_mul_out(
+                z,
+                mask=pair_mask,
+                inplace_safe=False,
+                _add_with_inplace=False,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            )
+
+        with torch.cuda.stream(stream_in):
+            update_in = self.tri_mul_in(
+                z,
+                mask=pair_mask,
+                inplace_safe=False,
+                _add_with_inplace=False,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            )
+
+        # Wait for both streams before combining
+        torch.cuda.current_stream().wait_stream(stream_out)
+        torch.cuda.current_stream().wait_stream(stream_in)
+
+        if inplace_safe:
+            z = z + self.ps_dropout_row_layer(update_out)
+            z = z + self.ps_dropout_row_layer(update_in)
+        else:
+            z = z + self.ps_dropout_row_layer(update_out)
+            z = z + self.ps_dropout_row_layer(update_in)
+
+        return z
+
     def tri_mul_out_in(
         self,
         z: torch.Tensor,
@@ -192,6 +246,14 @@ class PairformerBlockCute(nn.Module):
         use_cueq_triangle_kernels: bool = False,
         use_triton_triangle_kernels: bool = False,  # absorbed — CuTe replaces this
     ) -> torch.Tensor:
+        if self.use_parallel_tmu:
+            return self.tri_mul_out_in_parallel(
+                z=z,
+                pair_mask=pair_mask,
+                inplace_safe=inplace_safe,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            )
+
         if self.use_fast_triangle_multiplication:
             z = add(
                 z,
@@ -317,6 +379,36 @@ class PairformerBlockCute(nn.Module):
         if _attn_chunk_size is None:
             _attn_chunk_size = chunk_size
 
+        # ── Persistent buffer mode ──────────────────────────────────────
+        if self.use_persistent_buffer:
+            from persistent_buffer import get_or_create_buffer
+            buf = get_or_create_buffer(
+                shape=tuple(z.shape), dtype=z.dtype, device=z.device,
+            )
+            buf.z = z  # copy input into persistent buffer
+            z_view = buf.z
+
+            # TMU pair
+            z_view = self.tri_mul_out_in(
+                z=z_view, pair_mask=pair_mask, inplace_safe=True,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            )
+            # Attention pair
+            z_view = self.tri_att_start_end(
+                z=z_view, _attn_chunk_size=_attn_chunk_size, pair_mask=pair_mask,
+                use_deepspeed_evo_attention=use_deepspeed_evo_attention,
+                use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_lma=use_lma, inplace_safe=True,
+            )
+            # Transition
+            trans_out = self.pair_transition(
+                z_view, mask=pair_trans_mask, chunk_size=chunk_size,
+            )
+            z_view = buf.add_update(z_view, trans_out)
+
+            return z_view
+
+        # ── Standard path ───────────────────────────────────────────────
         z = self.tri_mul_out_in(
             z=z,
             pair_mask=pair_mask,
