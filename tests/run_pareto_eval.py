@@ -42,23 +42,15 @@ TARGETS = [
 # Warm-start configs use num_recycles=3 (4 iters) and skip blocks
 
 PARETO_CONFIGS = [
-    # ── Baseline: standard execution with fewer recycling iterations ────
-    ("Baseline-4iter",  3, "none"),       # 4 iters × 48 = 192 blocks
-    ("Baseline-3iter",  2, "none"),       # 3 × 48 = 144 blocks
-    ("Baseline-2iter",  1, "none"),       # 2 × 48 = 96 blocks
-    ("Baseline-1iter",  0, "none"),       # 1 × 48 = 48 blocks
+    # ── Below 92: now achievable with min 2 blocks/iter ───────────────
+    # trunk = 48 + max(2, 48-s1) + max(2, 48-s2) + max(2, 48-s3)
+    # total ≈ trunk + 20
 
-    # ── Warm-Start (main Pareto curve) ─────────────────────────────────
-    ("WS-Conservative", 3, "0,6,6,6"),    # 48+42+42+42 = 174 blocks
-    ("WS-Moderate",     3, "0,12,12,12"), # 48+36+36+36 = 156 blocks
-    ("WS-Aggressive",   3, "0,12,24,24"), # 48+36+24+24 = 132 blocks
-    ("WS-Extreme",      3, "0,24,36,36"), # 48+24+12+12 = 96 blocks
-
-    # ── Extreme ablation: push the frontier further ────────────────────
-    ("WS-X-30-36-36",   3, "0,30,36,36"), # 48+18+12+12 = 90 blocks
-    ("WS-X-36-40-40",   3, "0,36,40,40"), # 48+12+8+8   = 76 blocks
-    ("WS-X-40-42-42",   3, "0,40,42,42"), # 48+8+6+6    = 68 blocks
-    ("WS-X-24-30-36",   3, "0,24,30,36"), # 48+24+18+12 = 102 blocks
+    ("WS-72", 3, "0,46,46,46"),   # 48+2+2+2 = 54 trunk → 74 total
+    ("WS-76", 3, "0,44,46,46"),   # 48+4+2+2 = 56 trunk → 76 total
+    ("WS-80", 3, "0,42,44,46"),   # 48+6+4+2 = 60 trunk → 80 total
+    ("WS-84", 3, "0,36,46,46"),   # 48+12+2+2 = 64 trunk → 84 total
+    ("WS-88", 3, "0,40,44,44"),   # 48+8+4+4 = 64 trunk → 84 total (alt)
 ]
 
 # ── Helpers ────────────────────────────────────────────────────────────────

@@ -369,7 +369,37 @@ def _patch_inference_runner() -> None:
 
 # ── torch.compile on PairFormer block forward ────────────────────────────
 def _patch_pairformer_for_torch_compile(root: torch.nn.Module) -> None:
-    pass  # handled by _patch_pairformer_block_for_torch_compile globally
+    """Apply torch.compile to trunk PairFormer blocks only.
+
+    The head stack is excluded to avoid per-run JIT compilation overhead
+    on its differently-shaped inputs.
+    """
+    import torch
+
+    model = getattr(root, "model", root)
+    trunk_stack = getattr(model, "pairformer_stack", None)
+    if trunk_stack is None:
+        print("[openfoldkernels] torch.compile: trunk not found, skipping")
+        return
+
+    from pairformer_cute import PairformerBlockCute
+
+    compiled = 0
+    for block in trunk_stack.blocks:
+        if isinstance(block, PairformerBlockCute):
+            _orig = block.forward
+
+            def _make_compiled(orig_fn):
+                @torch.compile(mode="default")
+                def _compiled_forward(self, z, pair_mask, **kwargs):
+                    return orig_fn(self, z, pair_mask, **kwargs)
+                return _compiled_forward
+
+            block.forward = _make_compiled(_orig)
+            compiled += 1
+
+    print(f"[openfoldkernels] torch.compile ENABLED on {compiled} trunk PairFormer blocks "
+          f"(head excluded, mode=default, first call will JIT-compile)")
 
 
 def _patch_pairformer_block_for_torch_compile() -> None:
@@ -914,9 +944,6 @@ def apply(
     # ── Patch PairFormerStack.__init__ to auto-set TMU layer indices ────
     if use_sad_hodlr:
         _patch_pairformer_stack_init()
-    # ── torch.compile on PairFormer block forward ──────────────────────
-    if use_torch_compile:
-        _patch_pairformer_block_for_torch_compile()
 
     # ── Warm-start recycling (must be before model construction) ────────
     if use_warmstart_recycle:
@@ -928,9 +955,6 @@ def apply(
     # ── Patch PairformerBlock for FP8 single-transition ──────────────────
     if use_fp8_transition:
         _patch_pairformer_block_for_fp8()
-    # ── torch.compile on PairFormer block forward ──────────────────────
-    if use_torch_compile:
-        _patch_pairformer_block_for_torch_compile()
     if use_sad_hodlr:
         mode = f"V2+SAD-HODLR(d={sad_dilation}, anchors={sad_anchor_width})"
     elif use_nystrom:

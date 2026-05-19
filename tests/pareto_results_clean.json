@@ -1,0 +1,189 @@
+[
+  {
+    "label": "Baseline-1iter",
+    "num_recycles": 0,
+    "warmstart_schedule": "none",
+    "pairformer_time_ms": 1073.6997375488281,
+    "block_count": 56,
+    "tm_score": 0.9494090903923321,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/Baseline-1iter"
+  },
+  {
+    "label": "WS-72",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,46,46,46",
+    "pairformer_time_ms": 1177.662094116211,
+    "block_count": 74,
+    "tm_score": 0.46819151921815355,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-72"
+  },
+  {
+    "label": "WS-84",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,36,46,46",
+    "pairformer_time_ms": 1328.0954360961914,
+    "block_count": 84,
+    "tm_score": 0.4793771692302432,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-84"
+  },
+  {
+    "label": "WS-X-40-42-42",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,40,42,42",
+    "pairformer_time_ms": 1429.0514678955078,
+    "block_count": 92,
+    "tm_score": 0.9670383584352041,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-X-40-42-42"
+  },
+  {
+    "label": "WS-92a",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,40,40,40",
+    "pairformer_time_ms": 1439.6616439819336,
+    "block_count": 92,
+    "tm_score": 0.9670384920707935,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-92a"
+  },
+  {
+    "label": "WS-94a",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,38,40,40",
+    "pairformer_time_ms": 1470.4309921264648,
+    "block_count": 94,
+    "tm_score": 0.9504858820790045,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-94a"
+  },
+  {
+    "label": "WS-X-36-40-40",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,36,40,40",
+    "pairformer_time_ms": 1490.2397232055664,
+    "block_count": 96,
+    "tm_score": 0.9595064513845213,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-X-36-40-40"
+  },
+  {
+    "label": "WS-96a",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,38,38,40",
+    "pairformer_time_ms": 1493.6098937988281,
+    "block_count": 96,
+    "tm_score": 0.952363275919095,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-96a"
+  },
+  {
+    "label": "WS-98a",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,36,38,40",
+    "pairformer_time_ms": 1532.7315368652344,
+    "block_count": 98,
+    "tm_score": 0.950053780163823,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-98a"
+  },
+  {
+    "label": "WS-100a",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,36,36,40",
+    "pairformer_time_ms": 1555.306900024414,
+    "block_count": 100,
+    "tm_score": 0.9611286087442593,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-100a"
+  },
+  {
+    "label": "Baseline-2iter",
+    "num_recycles": 1,
+    "warmstart_schedule": "none",
+    "pairformer_time_ms": 1787.4915771484375,
+    "block_count": 108,
+    "tm_score": 0.9360674515123737,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/Baseline-2iter"
+  },
+  {
+    "label": "WS-X-30-36-36",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,30,36,36",
+    "pairformer_time_ms": 1700.5799102783203,
+    "block_count": 110,
+    "tm_score": 0.9564737072934827,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-X-30-36-36"
+  },
+  {
+    "label": "WS-Extreme",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,24,36,36",
+    "pairformer_time_ms": 1790.4850769042969,
+    "block_count": 116,
+    "tm_score": 0.9600460121220689,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-Extreme"
+  },
+  {
+    "label": "WS-X-24-30-36",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,24,30,36",
+    "pairformer_time_ms": 1880.8224639892578,
+    "block_count": 122,
+    "tm_score": 0.895201815340727,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-X-24-30-36"
+  },
+  {
+    "label": "WS-Aggressive",
+    "num_recycles": 3,
+    "warmstart_schedule": "0,12,24,24",
+    "pairformer_time_ms": 2337.830841064453,
+    "block_count": 152,
+    "tm_score": 0.8932750410720297,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/WS-Aggressive"
+  },
+  {
+    "label": "Baseline-3iter",
+    "num_recycles": 2,
+    "warmstart_schedule": "none",
+    "pairformer_time_ms": 2509.1251525878906,
+    "block_count": 160,
+    "tm_score": 0.9401677511441537,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/Baseline-3iter"
+  },
+  {
+    "label": "Baseline-4iter",
+    "num_recycles": 3,
+    "warmstart_schedule": "none",
+    "pairformer_time_ms": 3215.6640625,
+    "block_count": 212,
+    "tm_score": 1.0,
+    "success": true,
+    "target": "T0271s6",
+    "output_dir": "pareto_outputs/T0271s6/Baseline-4iter"
+  }
+]

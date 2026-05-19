@@ -77,7 +77,7 @@ def apply_warmstart_recycling(
             skip = schedule[-1] if schedule else 0
 
         total = len(self.blocks)
-        start = min(skip, total - 8)  # always run at least 8 blocks
+        start = min(skip, total - 8)  # always run at least 8 blocks per iter
 
         # ── Use the original _prep_blocks for efficient partial objects ──
         all_blocks = self._prep_blocks(
