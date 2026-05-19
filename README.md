@@ -6,7 +6,7 @@
 
 # PairFormer Inference Kernels
 
-## FA4 · cuEquivariance · Warm-Start Recycling · torch.compile
+## SkipFold: Cross-Iteration Dynamic Depth for Scalable Biomolecular Inference
 
 We combine **hardware-exact geometric kernels** (FA4, cuEquivariance) with
 **Warm-Start Recycling** — a mathematically principled dynamic-depth routing
