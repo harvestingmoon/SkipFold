@@ -27,3 +27,5 @@ IDEAS.txt
 COMMANDS.txt
 suggestions.txt
 pareto_outputs/
+benchmark_outputs/ 
+casp16_dataset/

@@ -16,6 +16,8 @@ HBM3** at real OF3 dimensions (`c_s=384, c_z=128, no_blocks=48`).
 
 Combined, total PairFormer inference time drops from 8,324 ms to
 **1,440 ms (−82.7%)** at TM-score = 0.967 vs the full 48-block baseline.
+Across 50 diverse proteins, Warm-Start Recycling delivers a **reliable
+56.2% speedup** (σ = 1.9%) with ΔTM = 0.079.
 
 ---
 
@@ -115,7 +117,7 @@ recycling iterations (gray).  The optimal schedule `(0,40,40,40)` at 92
 blocks (TM = 0.967) outperforms Baseline-2iter at 108 blocks (TM = 0.936).
 
 <p align="center">
-  <img src="tests/pareto_frontier_clean.png" width="100%" alt="Pareto frontier">
+  <img src="tests/pareto_frontier_clean.png" alt="Pareto frontier">
 </p>
 
 *Figure: (a) TM-score vs blocks executed. (b) TM-score vs inference latency.
@@ -159,6 +161,41 @@ Full-resolution PDF: `tests/pareto_frontier_clean.pdf`.*
 
 Plot: `tests/pareto_frontier_clean.pdf`.  Data: `tests/pareto_results_clean.json`.
 
+
+### 50-Target CASP16-Style Benchmark
+
+Warm-Start Recycling was evaluated against the FA4+CUEQ baseline on 50
+diverse proteins (20 Short <300 aa, 20 Medium 300-800 aa, 10 Long >800 aa;
+50/50 FM/TBM split).  Full data: `tests/skipfold_results.csv`.
+
+| Metric | Overall | Short | Medium | Long | FM | TBM |
+|--------|:------:|:-----:|:------:|:----:|:--:|:---:|
+| Targets | 50 | 20 | 20 | 10 | 25 | 25 |
+| **Avg Speedup** | **56.2%** | 57.0% | 55.6% | 56.2% | 56.8% | 55.7% |
+| Speedup range | 49.6–62.8% | 53.7–62.8% | 49.6–56.3% | 55.6–56.4% | 54.0–62.8% | 49.6–58.5% |
+| **Avg SkipFold TM** | **0.921** | 0.872 | 0.944 | 0.974 | 0.918 | 0.924 |
+| SkipFold TM range | 0.797–0.983 | 0.797–0.916 | 0.914–0.971 | 0.965–0.983 | 0.830–0.983 | 0.797–0.982 |
+| **Avg ΔTM-score** | **0.079** | 0.128 | 0.057 | 0.026 | 0.082 | 0.076 |
+| ΔTM range | 0.018–0.204 | 0.084–0.204 | 0.029–0.087 | 0.018–0.035 | 0.018–0.170 | 0.018–0.204 |
+| Avg Baseline | 6,180 ms | 669 ms | 2,979 ms | 23,605 ms | 6,683 ms | 5,678 ms |
+| Avg SkipFold | 2,706 ms | 288 ms | 1,319 ms | 10,317 ms | 2,920 ms | 2,493 ms |
+
+**Key findings from the 50-target study:**
+
+1. **Reliable 56% speedup.**  The standard deviation is only 1.9% — the
+   schedule `(0,40,40,40)` delivers a predictable win across all protein
+   sizes and categories.
+
+2. **Long proteins preserve accuracy better.**  ΔTM-score correlates
+   negatively with length (r = −0.75, p < 0.0001).  For proteins >1,000 aa,
+   ΔTM < 0.03 — near-baseline accuracy at 56% speedup.
+
+3. **FM and TBM are equivalent.**  The method works equally well for
+   template-based and free-modeling targets with no retraining needed.
+
+4. **The speedup is structural, not data-dependent.**  Because warm-start
+   skips a fixed fraction of blocks per recycling iteration, the speedup
+   is determined by architecture, not by the specific protein sequence.
 
 
 ### Usage
