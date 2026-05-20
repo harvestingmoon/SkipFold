@@ -11,10 +11,16 @@ Algorithm:
   Iter 3:  skip blocks 1-24, run blocks 25-48 (24 blocks)
   Total:   48 + 36 + 24 + 24 = 132 blocks vs 192 = 31% savings
 
+Supports OF3_INVERT_SKIP=true for negative-control ablation:
+instead of skipping the first N blocks (forward skip), skip the
+last N blocks. This tests whether early-layer redundancy is unique
+to warm-start recycling or a generic architectural property.
+
 Uses functools.partial pre-baking (same pattern as original PairFormerStack)
 to avoid per-block kwargs dict creation overhead.
 """
 
+import os
 import torch
 import torch.nn as nn
 from functools import partial
@@ -77,7 +83,22 @@ def apply_warmstart_recycling(
             skip = schedule[-1] if schedule else 0
 
         total = len(self.blocks)
-        start = min(skip, total - 8)  # always run at least 8 blocks per iter
+        # ── Determine skip direction ──────────────────────────────────
+        # OF3_INVERT_SKIP=true → skip LAST N blocks (negative control).
+        # Default → skip FIRST N blocks (warm-start recycling).
+        invert_skip = os.environ.get("OF3_INVERT_SKIP", "").lower() in ("1", "true", "yes")
+
+        if invert_skip:
+            # Inverted: skip last 'skip' blocks, keep first (total - skip).
+            # Always keep at least 8 blocks as a floor.
+            end = max(total - skip, 8)
+            block_range = f"blocks[0:{end}] (inverted, skip last {skip})"
+        else:
+            # Forward: skip first 'skip' blocks, keep last (total - skip).
+            # Always keep at least 8 blocks as a floor.
+            start = min(skip, total - 8)
+            end = total
+            block_range = f"blocks[{start}:{total}] (skip first {skip})"
 
         # ── Use the original _prep_blocks for efficient partial objects ──
         all_blocks = self._prep_blocks(
@@ -93,8 +114,11 @@ def apply_warmstart_recycling(
             _mask_trans=_mask_trans,
         )
 
-        # Skip early blocks, run only from 'start' to end
-        active_blocks = all_blocks[start:]
+        # Select the active block range
+        if invert_skip:
+            active_blocks = all_blocks[:end]
+        else:
+            active_blocks = all_blocks[start:end]
 
         blocks_per_ckpt = self.blocks_per_ckpt
         if not torch.is_grad_enabled():
