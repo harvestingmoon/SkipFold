@@ -206,32 +206,57 @@ def _plot_tm_vs_skip(
                       "→ Negative Control")
 
     # ── Reference lines ─────────────────────────────────────────────────
+    # 1-Iter label: right portion of plot, above its line.
+    # 2-Iter Full label: left portion of plot, below its line.
+    # Using get_yaxis_transform() so x is an axes fraction and y is data units.
     if ref1_tm is not None:
         ax.axhline(y=ref1_tm, color="#1F77B4", linewidth=1.5, linestyle=":",
                    alpha=0.8, zorder=2)
-        ax.text(48.5, ref1_tm, f"1-Iter Baseline (TM={ref1_tm:.3f})",
-                fontsize=9, color="#1F77B4", va="center", ha="left",
-                fontweight="bold")
+        ax.text(0.92, ref1_tm + 0.013, f"1-Iter Baseline (TM={ref1_tm:.3f})",
+                fontsize=8.5, color="#1F77B4", va="bottom", ha="left",
+                fontweight="bold", transform=ax.get_yaxis_transform())
 
     if ref2_tm is not None:
         ax.axhline(y=ref2_tm, color="#2CA02C", linewidth=1.2, linestyle="--",
                    alpha=0.6, zorder=2)
-        ax.text(48.5, ref2_tm, f"2-Iter Full (TM={ref2_tm:.3f})",
-                fontsize=8.5, color="#2CA02C", va="center", ha="left")
+        # Anchor the 2-iter label on the LEFT side so it stays clear of the
+        # orange k=40 floor-entry box which sits near x≈40 (right-centre).
+        ax.text(0.92, ref2_tm - 0.016, f"2-Iter Full (TM={ref2_tm:.3f})",
+                fontsize=8.5, color="#2CA02C", va="top", ha="left",
+                transform=ax.get_yaxis_transform())
 
-    # ── 8-block floor shading ───────────────────────────────────────────
-    # The recycle_pipeline enforces min(total - skip, 8) → for skip ≥ 40,
-    # only 8 blocks remain. This is the algorithmic floor.
-    ax.axvspan(40, 48, alpha=0.08, color="orange", zorder=0)
-    ax.annotate(
-        "8-block\nfloor",
-        xy=(44, 0.10),
-        fontsize=9, color="darkorange", fontweight="bold",
-        ha="center", va="bottom",
-        bbox=dict(boxstyle="round,pad=0.3", facecolor="white",
-                  edgecolor="darkorange", alpha=0.85),
-        zorder=10,
-    )
+    # ── Zone backgrounds (subtle) ────────────────────────────────────────
+    # Zone A (0–7):  Input Processing — safe to skip
+    ax.axvspan(0, 8, alpha=0.06, color="#2CA02C", zorder=0)
+    # ax.text(4, 1.045, "Zone A\n(safe)", fontsize=7.5, color="#2CA02C",
+    #         ha="center", va="top", fontweight="bold",
+    #         transform=ax.get_xaxis_transform())
+
+    # Zone B (8–27): Feature-Sensitive Routing — catastrophic to skip into
+    ax.axvspan(8, 28, alpha=0.08, color="#D62728", zorder=0)
+    # ax.text(18, 1.045, "Zone B\n(unstable)", fontsize=7.5, color="#D62728",
+    #         ha="center", va="top", fontweight="bold",
+    #         transform=ax.get_xaxis_transform())
+
+    # Zone C (28–39): Refinement-Robust Tail — safe again
+    ax.axvspan(28, 40, alpha=0.06, color="#1F77B4", zorder=0)
+    # ax.text(34, 1.045, "Zone C\n(robust)", fontsize=7.5, color="#1F77B4",
+    #         ha="center", va="top", fontweight="bold",
+    #         transform=ax.get_xaxis_transform())
+
+    # ── 8-block floor shading (40–48) ───────────────────────────────────
+    # recycle_pipeline enforces min(48−k, 8) → for k ≥ 40, only 8 blocks
+    # actually execute.  All k∈[40,48] therefore produce identical results.
+    ax.axvspan(40, 48, alpha=0.10, color="orange", zorder=0)
+    # ax.annotate(
+    #     "8-block\nfloor",
+    #     xy=(44, 0.96),
+    #     fontsize=8, color="darkorange", fontweight="bold",
+    #     ha="center", va="top",
+    #     bbox=dict(boxstyle="round,pad=0.25", facecolor="white",
+    #               edgecolor="darkorange", alpha=0.90, linewidth=1.0),
+    #     zorder=10,
+    # )
 
     # ── Phase transition annotation ─────────────────────────────────────
     if transition_k is not None:
@@ -250,14 +275,14 @@ def _plot_tm_vs_skip(
             zorder=10,
         )
 
-    # ── Before/after annotation on forward curve ────────────────────────
-    # Annotate key points
+    # ── Selective annotations on forward curve ──────────────────────────
+    # Only annotate k=0 (starting point) and k=40 (floor entry / optimum).
+    # The 8-block floor region is already described by the shaded span.
     for pt in forward:
         k = pt["skip_value"]
         tm = pt.get("tm_score")
         if tm is None:
             continue
-        # Annotate the 0-skip point
         if k == 0:
             ax.annotate(
                 f"Full 2-iter\n(TM={tm:.3f})",
@@ -267,16 +292,7 @@ def _plot_tm_vs_skip(
                 arrowprops=dict(arrowstyle="->", color="#D62728", lw=0.8),
                 zorder=10,
             )
-        # Annotate the first collapsed point
-        if k == 44 or k == 46:
-            ax.annotate(
-                f"k={k}\n(TM={tm:.3f})",
-                xy=(k, tm), xytext=(k + 2, tm - 0.08),
-                fontsize=8, color="#D62728",
-                ha="left", va="top",
-                arrowprops=dict(arrowstyle="->", color="#D62728", lw=0.8),
-                zorder=10,
-            )
+
 
     # ── Style ───────────────────────────────────────────────────────────
     ax.set_xlabel("Blocks Skipped in Iteration 1 ($k$)", fontweight="bold")
@@ -329,21 +345,33 @@ def _plot_tm_vs_latency(
                    zorder=10, label="1-Iter Baseline (no recycle)")
 
     # ── Pareto-optimal annotations ──────────────────────────────────────
-    # Label the fast+accurate region (forward skip, k ≤ 36)
+    # Only label key inflection / reference points.  Alternate label direction
+    # (above vs below the marker) based on index to avoid stacking.
+    LABEL_KS = {0, 16, 40, 48}
+    # offsets: (dx_pts, dy_pts) per k-value
+    LABEL_OFFSETS = {
+        0:  (-8, 10),   # top-left of the k=0 marker
+        16: (0,  -18),  # below the crash dip
+        40: (10, 10),   # right-above the floor entry
+        48: (-12, 10),  # above-left of the final point
+    }
     fwd_labeled = [(t, tm, p["skip_value"]) for t, tm, p in
                    zip(fwd_time, fwd_tm, forward)
                    if t is not None and tm is not None and t > 0]
     for t, tm, k in fwd_labeled:
-        if k in (0, 16, 32, 36, 40, 44, 48):
+        if k in LABEL_KS:
+            dx, dy = LABEL_OFFSETS.get(k, (6, 8))
             ax.annotate(
                 f"k={k}",
                 (t, tm),
                 textcoords="offset points",
-                xytext=(6, -8),
-                fontsize=7.5, color="#D62728", fontweight="bold",
-                ha="left", va="top",
-                bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
-                          edgecolor="#D62728", alpha=0.7),
+                xytext=(dx, dy),
+                fontsize=8, color="#D62728", fontweight="bold",
+                ha="center", va="center",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="white",
+                          edgecolor="#D62728", alpha=0.85),
+                arrowprops=dict(arrowstyle="->", color="#D62728",
+                                lw=0.7, shrinkB=4),
                 zorder=10,
             )
 

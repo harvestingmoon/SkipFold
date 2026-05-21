@@ -1,23 +1,6 @@
-% -*- coding: utf-8 -*-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%  SkipFold: Cross-Iteration Dynamic Depth for Scalable Biomolecular Inference
-%  AAAI-26 Main Track
-%
-%  Two-column AAAI-compatible layout without external .sty dependency.
-%  For submission: download aaai26.sty from https://aaai.org/aaai26style.zip
-%  and uncomment the \usepackage{aaai26} line (which overrides settings below).
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \documentclass[letterpaper,10pt,twocolumn]{article}
-
-% ── AAAI two-column geometry ────────────────────────────────────────────────
-%  Paper: 8.5 × 11 in, text: 7.0 × 9.0 in, two columns with 0.375 in gutter
 \usepackage[top=1.0in, bottom=1.0in, left=0.75in, right=0.75in,
             columnsep=0.375in, includeheadfoot]{geometry}
-
-% ── Uncomment this line if you have aaai26.sty to override the geometry ─────
-% \usepackage{aaai26}
-
-% ── Fonts ───────────────────────────────────────────────────────────────────
 \usepackage{times}           % Times Roman for text
 \usepackage{helvet}          % Helvetica for sans-serif
 \usepackage{courier}         % Courier for monospace
@@ -43,7 +26,7 @@
 % ── AAAI-style caption formatting ───────────────────────────────────────────
 \usepackage[font=small,labelfont=bf,skip=4pt]{caption}
 
-% ── AAAI-style section headings ─────────────────────────────────────────────
+
 \usepackage{titlesec}
 \titleformat{\section}{\normalfont\fontsize{11}{13}\bfseries}{\thesection.}{0.5em}{}
 \titleformat{\subsection}{\normalfont\fontsize{10}{12}\bfseries}{\thesubsection.}{0.5em}{}
@@ -70,50 +53,21 @@
 \DeclareMathOperator{\TMscore}{TM}
 \DeclareMathOperator{\LDDT}{LDDT}
 
-% ── Title ───────────────────────────────────────────────────────────────────
 \title{\vspace{-0.5cm}%
   {\fontsize{16}{19}\bfseries SkipFold: Cross-Iteration Dynamic Depth for \\[4pt]
    Scalable Biomolecular Inference}\vspace{-0.2cm}}
 \author{
   \small Anonymous Authors \\
-  \small AAAI-26 Main Track
-}
-
-% ── Math notation ───────────────────────────────────────────────────────────
-\newcommand{\R}{\mathbb{R}}
-\newcommand{\N}{\mathbb{N}}
-\newcommand{\Zcal}{\mathcal{Z}}
-\newcommand{\Scal}{\mathcal{S}}
-\newcommand{\Fnorm}[1]{\|#1\|_F}
-\newcommand{\skipvec}{\mathbf{k}}
-\newcommand{\iteridx}{t}
-\newcommand{\blockidx}{\ell}
-\newcommand{\blockfn}{f_{\blockidx}}
-\newcommand{\nblocks}{L}
-\newcommand{\nrecycles}{T}
-\newcommand{\zstate}{Z_{\iteridx}^{(\blockidx)}}
-
-\DeclareMathOperator{\TMscore}{TM}
-\DeclareMathOperator{\LDDT}{LDDT}
-
-\title{\vspace{-0.5cm}%
-  {\fontsize{16}{19}\bfseries SkipFold: Cross-Iteration Dynamic Depth for \\[4pt]
-   Scalable Biomolecular Inference}\vspace{-0.2cm}}
-\author{
-  \small Anonymous Authors \\
-  \small AAAI-26 Main Track
 }
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Biomolecular foundation models achieve unprecedented accuracy in protein structure prediction, yet their deployment at proteome scale remains prohibitive due to $O(N^3)$ operations in triangle attention and multiplicative update layers compounded across multiple recycling iterations. While hardware-level kernel optimizations (FlashAttention, cuEquivariance) approach the physical limits of silicon, they operate \emph{blind} to a critical biological signal: many blocks within the PairFormer trunk become redundant once the global protein topology has converged. We present \textsc{SkipFold}, an algorithmic framework that introduces \emph{cross-iteration dynamic depth} via Warm-Start Recycling---a mathematically principled skip-scheduling algorithm that identifies and prunes redundant blocks in later recycling iterations. Through systematic ablation, we discover that the 48-block PairFormer trunk is functionally stratified into three distinct zones: an input-processing head (blocks 0--7), a feature-sensitive topological routing core (blocks 8--27) that is \emph{forbidden} for skipping under warm-start, and a refinement-robust tail (blocks 28--47) that universally accepts recycled latents. Our derived Pareto-optimal schedule $(0,40,40,40)$ skips 40 blocks per recycled iteration while cleanly avoiding the forbidden zone, reducing total PairFormer inference from 8{,}324~ms (vanilla) to 1{,}440~ms on an NVIDIA H100---an 82.7\% reduction---while maintaining a TM-score of 0.967 vs.\ the full 48-block baseline. A directional negative control proves that the discovered redundancy is specific to temporal warm-start physics, not a generic architectural property. Across 50 diverse CASP16 targets (110--2{,}549 residues), SkipFold delivers a consistent 56\% speedup ($\sigma = 1.9\%$) with mean $\Delta$TM $=0.079$, robust across both free-modeling and template-based categories. Our framework defines a controllable Pareto frontier, enabling practitioners to select operating points from high-throughput screening (TM $\approx 0.79$, $65\%$ speedup) to high-fidelity refinement ($\Delta$TM $< 0.03$, $40\%$ speedup). Code and weights are available at \url{https://github.com/harvestingmoon/openfoldkernels}.
+Biomolecular foundation models achieve unprecedented accuracy in protein structure prediction, yet their deployment at proteome scale remains bottlenecked by $O(N^3)$ triangle operations compounded across multiple recycling iterations. Hardware-level kernels such as FlashAttention and cuEquivariance improve memory movement and utilization, but they do not reduce the number of PairFormer blocks executed. We present \textsc{SkipFold}, a retraining-free test-time dynamic-depth method for recycling-based biomolecular inference. SkipFold applies Warm-Start Recycling: later recycling iterations skip early PairFormer blocks and execute only a suffix of the stack, exploiting the fact that the recycled pair representation is already partially refined. On a detailed calibration target (T0271s6), forward-versus-inverted block-skip ablations reveal a strong directional asymmetry: skipping early blocks in later iterations is substantially safer than skipping late blocks, suggesting that recycling induces temporal redundancy that is not explained by generic shallower-is-worse behavior. Guided by this case study, we benchmark an aggressive schedule $(0,40,40,40)$ on 50 CASP16 targets spanning free-modeling and template-based categories as well as short, medium, and long proteins. Relative to a hardware-exact FA4+CUEQ baseline, this schedule yields a consistent 56\% speedup ($\sigma = 1.9\%$) with mean fidelity drop $\Delta\TM = 0.079$ against the full 4-iteration model. On the calibration target, the same schedule reduces PairFormer inference from 8{,}324~ms (vanilla) to 1{,}440~ms on an NVIDIA H100 while maintaining TM $=0.967$ relative to the full model. These results position SkipFold as a practical inference-time acceleration method and suggest a broader direction for cross-iteration adaptive compute in recurrent foundation models.
 \end{abstract}
 
-%===============================================================================
 \section{Introduction}
-%===============================================================================
 
 The prediction of biomolecular structure from sequence has been transformed by deep learning, with models such as AlphaFold~\cite{jumper2021highly,abramson2024accurate} and RoseTTAFold~\cite{baek2021accurate,krishna2024generalized} achieving near-experimental accuracy. At the core of these architectures lies the \emph{PairFormer}---a triangular self-attention stack operating over the $N \times N$ pair representation $\bm{z} \in \R^{N \times N \times c_z}$, where $N$ is the number of residues and $c_z$ the channel dimension. The PairFormer applies 48 sequential blocks, each containing triangle multiplicative updates ($O(N^3 \cdot c)$) and triangle attention ($O(N^2 \cdot c)$ with $c=128$). This stack is invoked across $T=4$ recycling iterations, during which the single representation $\bm{s}$ and pair representation $\bm{z}$ are iteratively refined. The total computational cost scales as $\sim T \cdot L \cdot O(N^3)$, where $L=48$ is the block count and $T$ the recycling depth. For a 1{,}500-residue protein on an NVIDIA H100, a single inference pass consumes over 30 seconds of GPU time in the PairFormer alone.
 
@@ -124,10 +78,10 @@ We observe that the recycling mechanism in AlphaFold-style architectures creates
 We introduce \textsc{SkipFold}, a framework for \emph{cross-iteration dynamic depth} that operationalizes this insight. Our contributions are:
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
-  \item \textbf{Warm-Start Recycling:} A mathematically principled skip-scheduling algorithm. For each recycling iteration $t$, we skip the first $k_t$ PairFormer blocks, running only blocks $k_t$ through $L-1$. The skip schedule $\bm{k} = (k_0, k_1, \dots, k_{T-1})$ controls a continuous speed--accuracy tradeoff without retraining.
-  \item \textbf{Functional Stratification of the PairFormer Trunk:} Through systematic block-skip ablation, we discover that the 48-block stack is not homogeneous but stratified into three functionally distinct zones---an input-processing head (safe to skip), a feature-sensitive core (forbidden under warm-start), and a refinement-robust tail (universally skip-safe). This is, to our knowledge, the first mechanistic characterization of PairFormer block-level function.
-  \item \textbf{Derivation of the Pareto-Optimal Schedule:} We show that the optimal schedule $(0,40,40,40)$ is not an empirical artifact but the unique solution to three mechanistic constraints discovered by our ablation, yielding 82.7\% total speedup at TM-score 0.967.
-  \item \textbf{A Controllable Pareto Frontier:} We define and validate two operating modes---High-Throughput Screening and High-Fidelity Refinement---across 50 CASP16 targets, enabling practitioners to select the appropriate accuracy--speed tradeoff for their application.
+  \item \textbf{Warm-Start Recycling:} A retraining-free test-time dynamic-depth method. For each recycling iteration $t$, SkipFold skips the first $k_t$ PairFormer blocks and runs only blocks $k_t$ through $L-1$, exposing a controllable speed--fidelity tradeoff.
+  \item \textbf{Large-Scale Benchmarking Across 50 CASP16 Targets:} We show that an aggressive schedule, $(0,40,40,40)$, delivers a consistent 56\% speedup with modest fidelity loss relative to the full 4-iteration model, robust across FM/TBM difficulty and short/medium/long sequence bins.
+  \item \textbf{Mechanistic Case Study on a Calibration Target:} A detailed forward-versus-inverted block-skip ablation on T0271s6 reveals a structured failure pattern and strong directional asymmetry, providing a concrete hypothesis for why later-iteration early-block skipping works.
+  \item \textbf{Orthogonality to Hardware-Exact Kernels:} We show that SkipFold composes cleanly with FA4 and cuEquivariance, yielding algorithmic gains on top of a strong hardware-exact baseline rather than instead of it.
 \end{enumerate}
 
 %===============================================================================
@@ -229,10 +183,10 @@ The algorithm introduces two design choices that are essential for correctness:
   \item \textbf{Early-block skipping (forward direction):} We skip the \emph{first} $k_t$ blocks, not arbitrary blocks or the last $k_t$ blocks. This directionality is not an arbitrary choice---it is the mechanism that exploits temporal redundancy. A negative control (\S\ref{sec:negative}) rigorously validates this.
 \end{enumerate}
 
-\subsection{Functional Stratification via Block-Skip Ablation}
+\subsection{Mechanistic Case Study via Block-Skip Ablation}
 \label{sec:ablation}
 
-To understand \emph{why} Warm-Start Recycling works, we conduct a systematic single-iteration ablation on target T0271s6 (587 residues, CASP16 free-modeling). We run two iterations total: iteration 0 with all 48 blocks, and iteration 1 with $k$ blocks skipped. We sweep $k \in \{0, 4, 8, \dots, 48\}$, measuring TM-score against the full 4-iteration baseline. We also run an \emph{inverted} control where we skip the \emph{last} $k$ blocks instead of the first. The results are shown in Figure~\ref{fig:ablation}.
+To understand \emph{why} Warm-Start Recycling can work, we conduct a systematic single-target case study on T0271s6 (587 residues, CASP16 free-modeling). We run two iterations total: iteration 0 with all 48 blocks, and iteration 1 with $k$ blocks skipped. We sweep $k \in \{0, 4, 8, \dots, 48\}$, measuring TM-score against the full 4-iteration baseline. We also run an \emph{inverted} control where we skip the \emph{last} $k$ blocks instead of the first. We use this calibration target to diagnose failure modes and guide schedule design; we do not claim that the exact boundaries recovered here are universal across all proteins. The results are shown in Figure~\ref{fig:ablation}.
 
 \begin{figure}[t]
 \centering
@@ -247,12 +201,22 @@ To understand \emph{why} Warm-Start Recycling works, we conduct a systematic sin
 \vspace{0.5cm}
 \textbf{[Figure 1: Block-Skip Ablation on T0271s6.]}
 \vspace{0.5cm}
-\caption{\textbf{Functional stratification of the 48-block PairFormer trunk.}
-\textbf{(a)} TM-score vs.\ blocks skipped in iteration 1. The forward skip curve (red) reveals two forbidden zones (shaded) where skipping causes catastrophic collapse: Zone~B1 (blocks 8--16, TM drops to 0.09) and Zone~B2 (blocks 20--24, TM drops to 0.77). The inverted skip curve (gray, negative control) shows monotonic decay with no forbidden zones. The 8-block floor at $k \ge 40$ converges to the 1-iteration baseline (dashed blue). \textbf{(b)} TM-score vs.\ inference latency, showing that forward skip with $k=20$ achieves both the best accuracy (TM=0.957) and a 17\% latency reduction vs.\ full 2-iteration.}
+\caption{\textbf{Calibration-target block-skip ablation on T0271s6 (587 residues, CASP16 FM).}
+\textbf{(a)} TM-score vs.\ blocks skipped in iteration~1.
+Two iterations are run: iteration~0 always uses all 48 PairFormer blocks; iteration~1 skips the first $k$ blocks (red, ``forward skip'') or the last $k$ blocks (gray, ``inverted skip,'' negative control).
+Background bands mark the three empirical regimes observed on this target:
+Zone~A (green, blocks 0--7) is safe to skip under warm-start;
+Zone~B (red, blocks 8--27) is unstable — skipping into this region collapses TM to 0.09 at $k{=}12$;
+Zone~C (blue, blocks 28--39) recovers to $\ge 0.94$ TM.
+The orange band ($k{\ge}40$) marks the 8-block algorithmic floor enforced by the pipeline, where all configurations execute the same 8-block suffix.
+Horizontal lines show the 1-iteration (dotted blue) and 2-iteration (dashed green) baselines.
+\textbf{(b)} Same data plotted against PairFormer inference latency.
+Forward skip at $k{=}20$ achieves the best per-pass accuracy (TM~$0.957$) with a 17\% latency reduction relative to the full 2-iteration run.
+}
 \label{fig:ablation}
 \end{figure}
 
-The forward skip data reveals a striking non-monotonic pattern. Rather than the smooth decay expected from generic layer redundancy, we observe two \emph{forbidden zones} where skipping causes catastrophic accuracy collapse:
+The forward skip data reveals a striking non-monotonic pattern. Rather than the smooth decay expected from generic layer redundancy, we observe two \emph{instability regions} where skipping causes catastrophic accuracy collapse:
 
 \begin{itemize}[leftmargin=*,itemsep=2pt,topsep=2pt]
   \item \textbf{Zone B1 (blocks 8--16):} At $k=12$, TM-score drops to \textbf{0.092}---effectively random. The model produces incoherent structures when the recycled latent is fed directly into these middle blocks.
@@ -261,12 +225,12 @@ The forward skip data reveals a striking non-monotonic pattern. Rather than the 
 
 Between and beyond these zones, forward skip maintains or even \emph{improves} accuracy relative to the full 2-iteration baseline (TM=0.936). At $k=20$, TM reaches \textbf{0.957}---the best per-pass accuracy observed, exceeding both 1-iteration (0.949) and 2-iteration baselines.
 
-These results reveal that the 48-block PairFormer trunk is functionally stratified into three zones:
+On T0271s6, these results suggest an interpretable stratification of the 48-block PairFormer trunk into three empirical regions:
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
   \item \textbf{Zone A (blocks 0--7): Input Processing.} These blocks handle coarse feature extraction. Safe to skip under warm-start because the recycled $\bm{z}$ already encodes the spatial information they would normally extract from scratch. TM remains $\ge 0.94$ when Zone~A is skipped.
 
-  \item \textbf{Zone B (blocks 8--27): Feature-Sensitive Topological Routing.} The \emph{forbidden zone}. These blocks have learned weights that expect sequentially-built intermediate representations. Skipping into this zone creates a severe input-distribution mismatch: the block receives a fully refined $\bm{z}$ but applies transformations calibrated for partially processed features. The result is catastrophic---TM drops to 0.09 at $k=12$.
+  \item \textbf{Zone B (blocks 8--27): Feature-Sensitive Topological Routing.} An instability region on this calibration target. These blocks have learned weights that expect sequentially-built intermediate representations. Skipping into this zone creates a severe input-distribution mismatch: the block receives a fully refined $\bm{z}$ but applies transformations calibrated for partially processed features. The result is catastrophic---TM drops to 0.09 at $k=12$.
 
   \item \textbf{Zone C (blocks 28--47): Refinement-Robust Tail.} These blocks operate on high-level features and accept either sequentially-built or recycled latents interchangeably. Any $k \ge 28$ (landing in Zone~C) maintains TM $\ge 0.94$. At the 8-block floor ($k \ge 40$), TM converges to 0.945, indistinguishable from the 1-iteration baseline (0.949).
 \end{enumerate}
@@ -278,27 +242,27 @@ If early-block redundancy were a generic architectural property---i.e., if any b
 
 The inverted floor of TM=0.862 is significantly worse than the 1-iteration baseline (0.949). This means that running only the first 8 blocks of the PairFormer (blocks 0--7, Zone~A) in iteration~1 \emph{actively damages} the recycled latent---these blocks, when isolated from later refinement, apply transformations that degrade the representation. In contrast, running only the \emph{last} 8 blocks (blocks 40--47, Zone~C) preserves the recycled latent at 1-iteration quality.
 
-This directional asymmetry is the definitive proof that the discovered redundancy is specific to temporal warm-start physics: the recycled latent is already refined, making early blocks redundant but late blocks essential.
+This directional asymmetry provides strong evidence that the discovered redundancy is specific to temporal warm-start physics: the recycled latent is already refined, making early blocks relatively redundant but late blocks essential.
 
-\subsection{Deriving the Pareto-Optimal Schedule}
+\subsection{From Case Study to Schedule Design}
 
-The block-skip ablation reveals three mechanistic constraints that any valid skip schedule must satisfy:
+The T0271s6 case study suggests three practical heuristics for schedule design:
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
-  \item \textbf{C1 (Avoid Zone B):} The skip must not land in the forbidden zone. For iteration $t$, $k_t \notin [8, 27]$ if the latent is already refined.
-  \item \textbf{C2 (Minimize blocks):} Under the Pareto objective (Eq.~\ref{eq:pareto}), choose the smallest $k$ that satisfies C1 to minimize $B(\bm{k})$.
-  \item \textbf{C3 (Forward direction):} The skip must remove early blocks, not late ones---the inverted control proves late blocks are essential.
+  \item \textbf{H1 (Avoid the unstable middle region when possible):} Large forward skips that land directly in the middle of the stack can produce severe fidelity collapse on the calibration target.
+  \item \textbf{H2 (Favor early-block skipping over late-block skipping):} The inverted control shows that skipping late blocks is consistently more harmful than skipping early blocks at matched compute.
+  \item \textbf{H3 (Exploit the 8-block floor for aggressive operation):} Once later recycling iterations become refinement-dominated, short suffix passes can preserve high fidelity at much lower cost.
 \end{enumerate}
 
-These constraints admit exactly two families of solutions: $k_t \in [0,7]$ (Zone~A, wasteful) or $k_t \in [28, 40]$ (Zone~C, efficient). The minimal value in Zone~C is $k_t = 28$, but the gap between C1 and the 8-block floor at $k_t = 40$ represents pure computational savings without accuracy cost: TM at $k=28$ (0.936) and TM at $k=40$ (0.945) are statistically equivalent, but $k=40$ saves 12 additional blocks per iteration.
+These heuristics motivate aggressive schedules that skip directly into the late refinement tail. They should be interpreted as empirically useful guidance rather than as a proof of universal optimality across proteins. In particular, the case study is diagnostic, not exhaustive: some multi-iteration schedules can remain strong even when one iteration intersects the unstable middle region, indicating that cross-iteration interactions are richer than any single-target partition alone would suggest.
 
-Thus, the Pareto-optimal schedule for multi-iteration deployment is:
+Among the 4-iteration schedules we benchmark on T0271s6, the strongest aggressive operating point is:
 
 \begin{equation}\label{eq:optimal}
   \bm{k}^* = (0, 40, 40, 40), \quad B(\bm{k}^*) = 48 + 8 + 8 + 8 = 72,
 \end{equation}
 
-reducing total block evaluations from 212 (full 4-iteration) to 92 (including 20 blocks in auxiliary heads). This is a 56.6\% reduction in PairFormer trunk blocks while maintaining TM $= 0.967$ vs.\ the full baseline. The schedule $(0,40,40,40)$ is not an arbitrary empirical optimum---it is the unique schedule satisfying all three mechanistic constraints at minimal block count.
+reducing total block evaluations from 212 (full 4-iteration) to 92 (including 20 blocks in auxiliary heads). This is a 56.6\% reduction in PairFormer trunk blocks while maintaining TM $= 0.967$ vs.\ the full baseline. In this paper we therefore treat $(0,40,40,40)$ as an empirically calibrated aggressive operating point, supported by the case study and validated at scale in the 50-target benchmark below.
 
 %===============================================================================
 \section{Experiments}
@@ -317,22 +281,23 @@ Table~\ref{tab:hardware} shows the contribution of each optimization layer on ta
 
 \begin{table}[t]
 \centering
-\caption{\textbf{Hardware-exact baseline and algorithmic contributions on T0271s6 (N=587).} All algorithmic speedups are measured from the FA4+CUEQ baseline, maintaining orthogonality between systems and AI contributions.}
+\caption{\textbf{Hardware-exact baseline and algorithmic contributions on T0271s6 (N=587).} Speedups are measured from the FA4+CUEQ baseline.}
 \label{tab:hardware}
-\begin{tabular}{@{}lrrcc@{}}
+\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcccc@{}}
 \toprule
-\textbf{Configuration} & \textbf{Time (ms)} & \textbf{Blocks} & \textbf{TM-score} & \textbf{Type} \\
+\textbf{Config} & \textbf{Time(ms)} & \textbf{Blks} & \textbf{TM} & \textbf{Type} \\
 \midrule
-Vanilla PyTorch OF3       & 8{,}324 & 212 & --- & reference \\
-$+$ FA4 $+$ CUEQ          & 3{,}216 & 212 & 1.000 & hardware-exact \\
-$+$ torch.compile         & $\sim$2{,}200 & 212 & 1.000 & hardware-exact \\
+Vanilla PyTorch & 8,324 & 212 & --- & ref \\
++ FA4 + CUEQ & 3,216 & 212 & 1.000 & hw-exact \\
++ torch.compile & $\sim$2,200 & 212 & 1.000 & hw-exact \\
 \midrule
-$+$ \textbf{WarmStart} $(0,40,40,40)$ & \textbf{1{,}440} & \textbf{92} & \textbf{0.967} & algorithmic \\
-$+$ WarmStart $+$ torch.compile & 1{,}452 & 92 & 0.967 & redundant \\
++ \textbf{WarmStart} & \textbf{1,440} & \textbf{92} & \textbf{0.967} & \textbf{algo} \\
++ WarmStart+comp & 1,452 & 92 & 0.967 & redund. \\
 \bottomrule
-\end{tabular}
+\end{tabular*}
 \end{table}
-
 A notable finding is that torch.compile becomes \emph{redundant} when combined with Warm-Start Recycling. The 8-block tail calls are so lean that no elementwise ``glue'' operations remain to fuse, a result consistent with the diminishing overhead of compiled fusion on short kernel sequences.
 
 \subsection{Pareto Frontier on T0271s6}
@@ -341,48 +306,71 @@ Figure~\ref{fig:pareto} (see supplementary material) maps the full speed--accura
 
 \begin{table}[t]
 \centering
-\caption{\textbf{Pareto frontier configurations on T0271s6.} Warm-start schedules are denoted WS with their skip vector. Baseline-$n$iter denotes standard $n$-iteration inference without block skipping. The Pareto-optimal point is bolded.}
+\caption{\textbf{Pareto frontier configurations on T0271s6.} Best empirical point is bolded. $^\dagger$Schedules whose skips intersect the unstable middle region identified in the calibration case study are marked for reference; many, but not all, show degraded fidelity.}
 \label{tab:pareto}
-\begin{tabular}{@{}lccrr@{}}
+\small
+\setlength{\tabcolsep}{2pt} % Reduce inter-column padding
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcccc@{}}
 \toprule
-\textbf{Configuration} & \textbf{Schedule} & \textbf{Blocks} & \textbf{Time (ms)} & \textbf{TM-score} \\
+\textbf{Config} & \textbf{Schedule} & \textbf{Blks} & \textbf{Time(ms)} & \textbf{TM} \\
 \midrule
-Baseline-1iter      & ---              & 56  & 1{,}074 & 0.949 \\
-Baseline-2iter      & ---              & 108 & 1{,}787 & 0.936 \\
-Baseline-3iter      & ---              & 160 & 2{,}509 & 0.940 \\
-Baseline-4iter      & ---              & 212 & 3{,}216 & 1.000 \\
+Base-1iter & --- & 56 & 1,074 & 0.949 \\
+Base-2iter & --- & 108 & 1,787 & 0.936 \\
+Base-3iter & --- & 160 & 2,509 & 0.940 \\
+Base-4iter & --- & 212 & 3,216 & 1.000 \\
 \midrule
-WS-72               & (0,46,46,46)     & 74  & 1{,}178 & 0.468$^\dagger$ \\
-WS-84               & (0,36,46,46)     & 84  & 1{,}328 & 0.479$^\dagger$ \\
-WS-X-36-40-40       & (0,36,40,40)     & 96  & 1{,}490 & 0.960 \\
-WS-100a             & (0,36,36,40)     & 100 & 1{,}555 & 0.961 \\
-\textbf{WS-92a}     & \textbf{(0,40,40,40)} & \textbf{92} & \textbf{1{,}440} & \textbf{0.967} \\
-WS-X-40-42-42       & (0,40,42,42)     & 92  & 1{,}429 & 0.967 \\
-WS-Extreme          & (0,24,36,36)     & 116 & 1{,}790 & 0.960 \\
-WS-Aggressive       & (0,12,24,24)     & 152 & 2{,}338 & 0.893$^\dagger$ \\
+WS-72$^\dagger$ & (0,46,46,46) & 74 & 1,178 & 0.468 \\
+WS-84$^\dagger$ & (0,36,46,46) & 84 & 1,328 & 0.479 \\
+WS-X-36-40-40 & (0,36,40,40) & 96 & 1,490 & 0.960 \\
+WS-100a & (0,36,36,40) & 100 & 1,555 & 0.961 \\
+\textbf{WS-92a} & \textbf{(0,40,40,40)} & \textbf{92} & \textbf{1,440} & \textbf{0.967} \\
+WS-X-40-42-42 & (0,40,42,42) & 92 & 1,429 & 0.967 \\
+WS-Extreme & (0,24,36,36) & 116 & 1,790 & 0.960 \\
+WS-Agg$^\dagger$ & (0,12,24,24) & 152 & 2,338 & 0.893 \\
 \bottomrule
-\multicolumn{5}{l}{\small $^\dagger$Schedule enters Zone~B; accuracy collapses.} \\
-\end{tabular}
+\end{tabular*}
 \end{table}
 
-Several configurations that appear plausible in block count produce severely degraded accuracy because their skip schedules land in Zone~B. For example, WS-72 with schedule $(0,46,46,46)$ uses only 74 blocks but achieves a TM-score of just 0.468---this is because iteration 1 receives a skip of $k=46$, but the intermediate iterations land in Zone~B during the multi-iteration compound. Similarly, WS-Aggressive $(0,12,24,24)$ crosses Zone~B at $k=12$ in iteration~1, yielding TM=0.893 despite using 152 blocks. The only schedules that achieve high accuracy are those that consistently land in Zone~C across all iterations.
+Many schedules that intersect the unstable middle region identified in the T0271s6 case study exhibit degraded fidelity. For example, WS-72 with schedule $(0,46,46,46)$ uses only 74 blocks but achieves a TM-score of just 0.468, and WS-Aggressive $(0,12,24,24)$ falls to TM=0.893 despite using 152 blocks. At the same time, the multi-iteration frontier is not perfectly predicted by the single-target case study: WS-Extreme $(0,24,36,36)$ remains strong, indicating that cross-iteration interactions can partially compensate for unstable single-iteration skip locations. We therefore use the case study as a diagnostic lens rather than a universal hard constraint. Within the evaluated frontier, $(0,40,40,40)$ gives the best speed--fidelity tradeoff.
 
 \subsection{CASP16-Scale Evaluation}
 
-To validate generalizability beyond a single target, we evaluate SkipFold on 50 CASP16 targets spanning 110 to 2{,}549 residues, balanced across free-modeling (FM, $n=25$) and template-based modeling (TBM, $n=25$) categories. We use a uniform schedule $(0,40,40,40)$ with FA4+CUEQ hardware-exact kernels and measure TM-score against the respective full 4-iteration baseline predictions for each target.
+The main empirical evaluation of the paper is a 50-target CASP16 benchmark spanning 110 to 2{,}549 residues, balanced across free-modeling (FM, $n=25$) and template-based modeling (TBM, $n=25$) categories. Table~\ref{tab:casp16_split} characterizes the dataset by sequence length and difficulty.
 
 \begin{table}[t]
 \centering
-\caption{\textbf{CASP16 evaluation summary (50 targets).} Speedup is measured from the per-target FA4+CUEQ baseline. $\Delta$TM is the absolute TM-score difference vs.\ the full 4-iteration baseline prediction. Results are robust across difficulty categories and length scales.}
-\label{tab:casp16}
-\begin{tabular}{@{}lrrrrr@{}}
+\caption{\textbf{CASP16 target breakdown by length and difficulty.} Short: 110--267\,aa; Medium: 323--770\,aa; Long: 821--2{,}549\,aa.}
+\label{tab:casp16_split}
+\small
+\begin{tabular}{@{}lccc@{}}
 \toprule
-\textbf{Category} & \textbf{\# Targets} & \textbf{Mean Speedup} & \textbf{Mean $\Delta$TM} & \textbf{Min $\Delta$TM} & \textbf{Max $\Delta$TM} \\
+\textbf{Length Category} & \textbf{FM} & \textbf{TBM} & \textbf{Total} \\
 \midrule
-Free-Modeling (FM)      & 25 & 56.5\% & 0.080 & 0.017 & 0.170 \\
-Template-Based (TBM)    & 25 & 55.9\% & 0.078 & 0.018 & 0.204 \\
+Short (110--267)  & 11 &  9 & 20 \\
+Medium (323--770) &  9 & 11 & 20 \\
+Long (821--2,549) &  5 &  5 & 10 \\
 \midrule
-\textbf{All targets}    & \textbf{50} & \textbf{56.2\%} $\pm$ 1.9\% & \textbf{0.079} $\pm$ 0.045 & 0.017 & 0.204 \\
+\textbf{Total}    & \textbf{25} & \textbf{25} & \textbf{50} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We use a uniform schedule $(0,40,40,40)$ with FA4+CUEQ hardware-exact kernels and measure TM-score against the respective full 4-iteration baseline predictions for each target. Table~\ref{tab:casp16} summarizes the results.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{CASP16 evaluation summary (50 targets).} Speedup is measured from the per-target FA4+CUEQ baseline. $\Delta$TM is the absolute TM-score difference vs.\ the full 4-iteration baseline.}
+\label{tab:casp16}
+\setlength{\tabcolsep}{3pt} % Tighten padding
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Category} & \textbf{\# Tgt} & \textbf{Speedup} & \textbf{$\Delta$TM} & \textbf{Min} & \textbf{Max} \\
+\midrule
+FM & 25 & 56.5\% & 0.080 & 0.017 & 0.170 \\
+TBM & 25 & 55.9\% & 0.078 & 0.018 & 0.204 \\
+\midrule
+\textbf{All} & \textbf{50} & \textbf{56.2\%} & \textbf{0.079} & \textbf{0.017} & \textbf{0.204} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -398,26 +386,20 @@ Table~\ref{tab:casp16} summarizes the results. The speedup is remarkably consist
 \label{fig:speedup}
 \end{figure}
 
-\subsection{Two Operating Modes on the Pareto Frontier}
+\subsection{Controllable Operating Frontier}
 
-The continuous Pareto frontier defined by Eq.~\ref{eq:pareto} enables practitioners to select operating points matched to their application's accuracy--speed requirements. We characterize two canonical modes:
+The schedule parameter defines a family of operating points spanning conservative to aggressive inference. In this paper, the large-scale benchmark focuses on a single aggressive deployment schedule, $(0,40,40,40)$, because it is the strongest point on the T0271s6 frontier we evaluated and because it delivers the clearest throughput gain across the 50-target benchmark.
 
-\begin{itemize}[leftmargin=*,itemsep=3pt,topsep=2pt]
-  \item \textbf{High-Throughput Screening Mode (Schedule: $(0,40,40,40)$):} At 92 blocks (56.6\% trunk reduction), this mode yields a TM-score of 0.967 on the calibration target and a mean absolute TM-score of approximately 0.79 across CASP16 targets under a cross-target reference. The 56\% speedup reduces a typical 6-second inference to under 3 seconds, enabling proteome-scale virtual screening or rapid clustering of metagenomic predictions where global fold recognition (TM $> 0.5$) is sufficient.
-  
-  \item \textbf{High-Fidelity Mode (Schedule: $(0,28,28,28)$ or milder):} By using a more conservative skip ($k=28$, landing at the start of Zone~C with 20 blocks per recycled iteration), this mode preserves TM above 0.94 on the calibration target. The speedup is approximately 37\%---lower than the aggressive mode but with $\Delta$TM constrained to $< 0.03$, suitable for applications requiring near-atomic precision such as drug docking or mutational effect prediction.
-\end{itemize}
-
-The key property is \emph{controllability}: the skip schedule $\bm{k}$ directly and predictably maps to the speed--accuracy tradeoff without retraining, hyperparameter tuning, or per-protein adaptation.
+The single-target Pareto frontier nevertheless shows that more conservative schedules exist and can trade additional compute for higher fidelity to the full model. We therefore view SkipFold not as a single fixed schedule but as a controllable test-time mechanism whose operating point can be tuned to deployment constraints. Large-scale evaluation of multiple operating points on the full 50-target benchmark is a natural next step.
 
 \subsection{Analysis: Why Does It Work?}
 
 Three converging lines of evidence explain the mechanism:
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
-  \item \textbf{Temporal redundancy, not layer redundancy.} All 48 blocks are equally important within a single forward pass---our block contribution analysis confirms that per-block update magnitudes $\|\bm{z}_{\blockidx} - \bm{z}_{\blockidx-1}\|_F$ are uniform across blocks. The redundancy emerges \emph{across iterations}: when iteration $t+1$ starts from a refined $\bm{z}$, the features that blocks 0--27 would extract are already present.
+  \item \textbf{Temporal redundancy, not generic shallowness.} The forward/inverted ablations indicate that later recycled latents can safely bypass substantial early computation while still benefiting from late-tail refinement. The key effect emerges \emph{across iterations}: the recycled latent changes which portions of the stack remain useful.
 
-  \item \textbf{The inverted control proves directionality.} The fact that skipping late blocks (running only Zone~A) degrades accuracy far more than skipping early blocks (running only Zone~C) cannot be explained by any generic ``shallower = worse'' heuristic. It requires that the PairFormer has a functional gradient from input-processing to refinement.
+  \item \textbf{The inverted control supports directionality.} The fact that skipping late blocks (running only Zone~A) degrades accuracy far more than skipping early blocks (running only Zone~C) cannot be explained by any generic ``shallower = worse'' heuristic. It suggests that the PairFormer has a functional gradient from input-processing to refinement.
 
   \item \textbf{The 8-block floor is correctly calibrated.} The floor converges to 1-iteration quality (TM=0.945 vs.\ 0.949), not worse. This validates that at least 8 blocks are needed to perform meaningful refinement, and that the refinement-robust tail (Zone~C) alone is sufficient to preserve the recycled latent at baseline quality.
 \end{enumerate}
@@ -426,13 +408,13 @@ Three converging lines of evidence explain the mechanism:
 \section{Discussion and Conclusion}
 %===============================================================================
 
-We have presented \textsc{SkipFold}, a framework that introduces cross-iteration dynamic depth to biomolecular inference. The central discovery is that the 48-block PairFormer trunk is functionally stratified, and that this stratification can be exploited to skip up to 83\% of blocks in later recycling iterations without degrading structural accuracy. Our ablation experiments reveal that this redundancy is \emph{temporal} (emerging across recycling iterations) and \emph{directional} (specific to early blocks)---properties that distinguish it from generic layer redundancy studied in other domains.
+We have presented \textsc{SkipFold}, a framework that introduces cross-iteration dynamic depth to biomolecular inference. The main empirical result is practical: a retraining-free warm-start schedule yields a consistent 56\% speedup across 50 CASP16 targets while maintaining high fidelity to the full 4-iteration model. A detailed T0271s6 case study suggests that this gain arises from temporal and directional redundancy in later recycling iterations, but we intentionally treat that case study as hypothesis-generating support rather than as a universal anatomical decomposition of the PairFormer stack.
 
-The practical impact is immediate: Warm-Start Recycling reduces inference time by 56\% on average across diverse protein targets without any retraining, weight modification, or per-protein calibration. The skip schedule provides a continuous, predictable Pareto frontier that practitioners can navigate by selecting a single hyperparameter vector $\bm{k}$.
+The practical impact is immediate: Warm-Start Recycling reduces inference time by 56\% on average across diverse protein targets without any retraining, weight modification, or per-protein calibration. The skip schedule provides a simple test-time control knob that can, in principle, be tuned to application-specific latency and fidelity requirements.
 
-Several directions merit further investigation. First, the functional stratification we discovered (Zones~A, B, C) suggests that training-aware dynamic depth---where the model learns to route latents through different blocks based on iteration index---could yield further gains. Second, the inverted skip result (Zone~A alone degrades the latent) raises the intriguing possibility that some blocks are not merely redundant but \emph{detrimental} under distribution shift, pointing toward block-level dropout or regularization schemes during training. Third, our analysis is currently limited to the PairFormer trunk; extending warm-start recycling to the MSA and template stacks may yield additional savings.
+Several directions merit further investigation. First, the case-study stratification we observed (Zones~A, B, C) suggests that training-aware dynamic depth---where the model learns to route latents through different blocks based on iteration index---could yield further gains. Second, the inverted skip result (Zone~A alone degrades the latent) raises the intriguing possibility that some blocks are not merely redundant but \emph{detrimental} under distribution shift, pointing toward block-level dropout or regularization schemes during training. Third, our analysis is currently limited to the PairFormer trunk; extending warm-start recycling to the MSA and template stacks may yield additional savings.
 
-At a methodological level, our work demonstrates the value of \emph{mechanistic interpretability} as a driver of algorithmic innovation. The forbidden zones (Zone~B) were not predicted by theory---they were discovered through systematic ablation. Understanding \emph{why} a method works enables optimal design (deriving $\bm{k}^*$ from constraints rather than grid search) and builds scientific confidence that the method will generalize.
+At a methodological level, our work demonstrates the value of \emph{mechanistic interpretability} as a driver of algorithmic innovation. The unstable middle region observed on T0271s6 was not predicted by theory; it emerged from systematic ablation and helped guide schedule design. Understanding \emph{why} a method may work can sharpen empirical search even when the final benchmark result remains the primary evidence.
 
 \vspace{0.3cm}
 \noindent\textbf{Acknowledgments.} We thank the CASP16 organizers for providing target sequences and the open-source biomolecular ML community for infrastructure and model weights.
@@ -541,7 +523,7 @@ $k$ & Blocks & Time (ms) & TM & Status & $k$ & Blocks & Time (ms) & TM \\
 
 \subsection*{B. Full Pareto Frontier Configurations (T0271s6, 4-Iteration)}
 
-All warm-start configurations use 4 iterations with FA4+CUEQ hardware-exact kernels. TM-score measured against the full Baseline-4iter prediction. Configurations marked with $\dagger$ enter Zone~B (the forbidden zone) in at least one iteration, causing accuracy collapse.
+All warm-start configurations use 4 iterations with FA4+CUEQ hardware-exact kernels. TM-score is measured against the full Baseline-4iter prediction. Configurations marked with $\dagger$ include skips that intersect the unstable middle region observed in the T0271s6 case study and often, though not always, exhibit degraded fidelity.
 
 \begin{table}[H]
 \centering
