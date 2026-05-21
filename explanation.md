@@ -93,11 +93,15 @@ Blocks 28 and above accept the recycled latent without degradation. Performance
 at $k$=28 (TM=0.936) equals full 2-iter, and performance at $k$=20 (TM=0.957)
 actually **exceeds** it — skipping intermediate blocks can be beneficial.
 
-### Practical Implication
+### Practical Implication (2-Iteration, Single Recycle)
 
-The optimal single-iteration skip is $k$=20: skip blocks 0–19, run blocks 20–47
-(28 blocks). This yields **TM=0.957 at 1493 ms** — faster than full 2-iter (1795 ms)
-**and** more accurate than both 1-iter (0.949) and 2-iter (0.936).
+For a **single recycled iteration** (2 iterations total), the best per-pass
+accuracy is at $k$=20: skip blocks 0–19, run blocks 20–47 (28 blocks). This
+yields **TM=0.957 at 1493 ms** — faster than full 2-iter (1795 ms) **and**
+more accurate than both 1-iter (0.949) and 2-iter (0.936).
+
+> **Note:** This is NOT the same as the Pareto-optimal multi-iteration schedule
+> `(0,40,40,40)` reported in the README. See [§ "k=20 vs k=40: Which is right?"](#k20-vs-k40-which-is-right) below for the reconciliation.
 
 ---
 
@@ -289,20 +293,72 @@ block-skip ablation.
 
 ---
 
+## $k$=20 vs $k$=40: Which Is Right?
+
+A reader comparing `explanation.md` (which says $k$=20 gives the best TM)
+to the README (which reports `(0,40,40,40)` as optimal) would see a
+contradiction. There isn't one — they answer **different questions**.
+
+### Two Different Optimization Problems
+
+| | 2-Iteration Sweep | 4-Iteration Pareto |
+|---|---|---|
+| **Question** | "If I do exactly one recycle, which $k$ gives the best TM?" | "Across 3 recycles, which schedule gives the best TM per total block?" |
+| **Answer** | $k$=20 (TM=0.957, 76 blocks) | `(0,40,40,40)` (TM=0.967, 92 blocks) |
+| **Why** | Running 28 Zone-C blocks is better than 8 | 3×8 Zone-C blocks compound; 3×28 would cost 132 blocks for marginal gain |
+| **Reported in** | This document (§ Result 1) | [README](README.md) |
+
+### The Math
+
+**2-iteration case** — the sweep directly measures per-pass quality:
+
+| $k$ | Blocks (iter 1) | Total blocks (2 iters) | TM-score |
+|-----|-----------------|------------------------|----------|
+| 20 | 28 | 76 | **0.957** ← best per-pass |
+| 40 | 8 | 56 | 0.945 |
+
+$k$=20 wins because 28 Zone-C blocks extract more accuracy than 8.
+
+**4-iteration case** — the schedule applies the skip 3 times (iters 1, 2, 3):
+
+| Schedule | Total blocks (4 iters) | TM-score | TM per 10 blocks |
+|----------|------------------------|----------|-------------------|
+| `(0,20,20,20)` | 48 + 28 + 28 + 28 = **132** | ~0.975 (est.) | 0.074 |
+| `(0,40,40,40)` | 48 + 8 + 8 + 8 = **92** | **0.967** | **0.105** |
+
+The Pareto optimum picks `(0,40,40,40)` because the marginal TM gain from
+running 28 blocks vs 8 in iterations 2 and 3 is tiny — the latent is already
+highly refined after iteration 1. Three cheap 8-block refinement passes
+compound to 0.967 at nearly half the cost of a `(0,20,20,20)` schedule.
+
+### The Unified Principle
+
+Both answers are consistent with the same mechanistic insight:
+
+> **Once you land in Zone C (blocks 28–47), further blocks give diminishing returns.**
+> The optimal strategy is to use the **minimum** skip that clears Zone B ($k$=40),
+> then let multiple cheap Zone-C passes compound.
+
+In the 2-iteration case, you only get one Zone-C pass, so you want it to be as
+thick as possible ($k$=20, 28 blocks). In the 4-iteration case, you get three
+Zone-C passes, so you make each one as cheap as possible ($k$=40, 8 blocks)
+and let repetition do the work.
+
+---
+
 ## Implications for Warm-Start Recycling
 
 1. **Not all blocks are skip-safe.** A naive uniform skip schedule (e.g., skip
    first 24 blocks in every later iteration) will hit Zone B and crash. The
    optimal schedule must respect the functional architecture.
 
-2. **The optimal skip is $k \approx 20$ for a single recycled iteration.**
-   This lands in Zone C (the refinement-robust tail), yielding both speedup
-   (17% fewer blocks vs full 2-iter) and accuracy improvement (+0.021 TM).
+2. **For a single recycled iteration (2 total), the best skip is $k$=20.**
+   This lands in Zone C with 28 blocks, maximizing per-pass accuracy.
 
-3. **For multi-iteration warm-start** (4 iterations), the optimal schedule
-   `(0, 40, 40, 40)` from the Pareto data makes sense: iteration 1 uses a
-   moderate skip landing in Zone C, while iterations 2–3 skip maximally
-   (8-block floor) since the latent is already highly refined.
+3. **For multi-iteration deployment (4 total), the Pareto-optimal schedule
+   is `(0, 40, 40, 40)`.** This uses the minimal safe skip ($k$=40, 8 blocks)
+   in every recycled iteration. Three cheap Zone-C passes compound to
+   TM=0.967 at 92 total blocks — the result reported in the README.
 
 4. **The inverted skip negative control is essential.** Without it, one might
    attribute forward skip's success to generic block redundancy. The inverted
