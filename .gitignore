@@ -30,3 +30,4 @@ pareto_outputs/
 benchmark_outputs/ 
 casp16_dataset/
 sweep_outputs/
+writer.md/
