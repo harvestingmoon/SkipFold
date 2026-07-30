@@ -2,7 +2,7 @@
 
 Official implementation of SkipFold — a retraining-free test-time dynamic-depth method for recycling-based biomolecular inference. SkipFold applies **Warm-Start Recycling**: later recycling iterations skip early PairFormer blocks and execute only a suffix of the stack, exploiting the fact that the recycled pair representation is already partially refined.
 
-📄 **Paper:** [`skipfold.pdf`](skipfold.pdf) — accepted at **AANN 2026** (6th International Conference on Advanced Algorithms and Neural Networks), August 7–9, 2026, Qingdao, China. IEEE published (ISBN: 979-8-3195-1977-1).
+📄 **Paper:** [`skipfold.pdf`](skipfold.pdf) - accepted at **AANN 2026** (6th International Conference on Advanced Algorithms and Neural Networks), August 7–9, 2026, Qingdao, China. IEEE published (ISBN: 979-8-3195-1977-1).
 
 ## Repository Structure
 
@@ -137,27 +137,27 @@ Schedule `(0, 40, 40, 40)` — uniform across all targets, no per-protein tuning
 
 ### 4-Iteration Floor: k=40 vs k=36 (5 targets)
 
-| Target | Type | N | TM₃₆ | TM₄₀ | Δ | Winner |
-|--------|------|---|-------|------|---|--------|
-| T0271s6 | Med-FM | 587 | 0.9319 | **0.9440** | +0.012 | ✓ |
-| S17 | Sh-TBM-e | 261 | 0.8885 | **0.9186** | +0.030 | ✓ |
-| S02 | Sh-TBM-h | 147 | 0.7941 | **0.8316** | +0.038 | ✓ |
-| M14 | Med-FM-e | 724 | **0.9482** | 0.9430 | −0.005 | — |
-| M01 | Lg-TBM | 1210 | **0.9684** | 0.9683 | −0.000 | — |
+| Target | Type | N | TM₃₆ | TM₄₀ | Δ |
+|--------|------|---|-------|------|---|
+| T0271s6 | Med-FM | 587 | 0.9319 | **0.9440** | +0.012 |
+| S17 | Sh-TBM-e | 261 | 0.8885 | **0.9186** | +0.030 |
+| S02 | Sh-TBM-h | 147 | 0.7941 | **0.8316** | +0.038 |
+| M14 | Med-FM-e | 724 | **0.9482** | 0.9430 | −0.005 |
+| M01 | Lg-TBM | 1210 | **0.9684** | 0.9683 | −0.000 |
 
 k=40 is strictly better on 3/5 targets and within noise on the remaining 2 — a well-supported operating floor.
 
 ### Multi-Target Pareto Operating Points (7-target pilot, 2-iter)
 
-| Target | Best TM | Best k | Blocks | ΔTM | Savings | Within 95%? |
-|--------|---------|--------|--------|-----|---------|-------------|
-| S16 (Sh-FM-h) | 0.718 | 34 | 74 | −0.283 | 31.5% | — |
-| S17 (Sh-TBM-e) | 0.917 | 4 | 104 | −0.083 | 3.7% | — |
-| M14 (Md-FM-e) | 0.954 | 34 | 74 | −0.046 | 31.5% | ✓ |
-| T0271s6 (Md-FM) | 0.957 | 20 | 88 | +0.021 | 18.5% | ✓ |
-| S02 (Sh-TBM-h) | 0.844 | 34 | 74 | −0.156 | 31.5% | — |
-| M01 (Lg-TBM) | 0.975 | 4 | 104 | −0.025 | 3.7% | ✓ |
-| M05 (Lg-FM-e) | 0.987 | 20 | 88 | −0.013 | 18.5% | ✓ |
+| Target | Best TM | Best k | Blocks | ΔTM | Savings |
+|--------|---------|--------|--------|-----|---------|
+| S16 (Sh-FM-h) | 0.718 | 34 | 74 | −0.283 | 31.5% |
+| S17 (Sh-TBM-e) | 0.917 | 4 | 104 | −0.083 | 3.7% |
+| M14 (Md-FM-e) | 0.954 | 34 | 74 | −0.046 | 31.5% |
+| T0271s6 (Md-FM) | 0.957 | 20 | 88 | +0.021 | 18.5% |
+| S02 (Sh-TBM-h) | 0.844 | 34 | 74 | −0.156 | 31.5% |
+| M01 (Lg-TBM) | 0.975 | 4 | 104 | −0.025 | 3.7% |
+| M05 (Lg-FM-e) | 0.987 | 20 | 88 | −0.013 | 18.5% |
 
 ### Per-Component Latency (seconds)
 
