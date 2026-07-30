@@ -1,23 +1,8 @@
 """Warm-Start Recycling: skip early blocks in later recycling iterations.
 
-Key insight: later recycling iterations start from a well-refined z.
-The first few blocks of each iteration contribute less as refinement
-progresses. This algorithm runs fewer blocks in later iterations.
-
-Algorithm:
-  Iter 0:  48 blocks (full refinement, no warm start)
-  Iter 1:  skip blocks 1-12, run blocks 13-48 (36 blocks)
-  Iter 2:  skip blocks 1-24, run blocks 25-48 (24 blocks)
-  Iter 3:  skip blocks 1-24, run blocks 25-48 (24 blocks)
-  Total:   48 + 36 + 24 + 24 = 132 blocks vs 192 = 31% savings
-
-Supports OF3_INVERT_SKIP=true for negative-control ablation:
-instead of skipping the first N blocks (forward skip), skip the
-last N blocks. This tests whether early-layer redundancy is unique
-to warm-start recycling or a generic architectural property.
-
-Uses functools.partial pre-baking (same pattern as original PairFormerStack)
-to avoid per-block kwargs dict creation overhead.
+Later iterations start from a well-refined z, so early blocks become
+partially redundant. This patching scheme replaces PairFormerStack.forward
+to execute only a suffix of blocks per iteration.
 """
 
 import os
@@ -29,17 +14,11 @@ from functools import partial
 def apply_warmstart_recycling(
     skip_schedule: tuple[int, ...] = (0, 12, 24, 24),
 ) -> None:
-    """Patch PairFormerStack to support warm-start recycling.
-
-    Args:
-        skip_schedule: number of blocks to skip per recycling iteration.
-    """
+    """Patch PairFormerStack to support warm-start recycling."""
     from openfold3.core.model.latent.pairformer import PairFormerStack
     from openfold3.core.utils.checkpointing import checkpoint_blocks
 
     _orig_forward = PairFormerStack.forward
-
-    # Store the schedule on the class for external access
     PairFormerStack._warmstart_schedule = skip_schedule
 
     def _warmstart_forward(
@@ -56,8 +35,6 @@ def apply_warmstart_recycling(
         inplace_safe=False,
         _mask_trans=True,
     ):
-        # Only activate on large stacks (trunk = 48 blocks).
-        # Small stacks (MSA, template, head = 2-8 blocks) run unmodified.
         if len(self.blocks) < 20:
             return _orig_forward(
                 self, s=s, z=z, single_mask=single_mask, pair_mask=pair_mask,
@@ -83,7 +60,7 @@ def apply_warmstart_recycling(
             skip = schedule[-1] if schedule else 0
 
         total = len(self.blocks)
-        # ── Determine skip direction ──────────────────────────────────
+        # Determine skip direction
         # OF3_INVERT_SKIP=true → skip LAST N blocks (negative control).
         # Default → skip FIRST N blocks (warm-start recycling).
         invert_skip = os.environ.get("OF3_INVERT_SKIP", "").lower() in ("1", "true", "yes")
@@ -100,7 +77,7 @@ def apply_warmstart_recycling(
             end = total
             block_range = f"blocks[{start}:{total}] (skip first {skip})"
 
-        # ── Use the original _prep_blocks for efficient partial objects ──
+        # Use the original _prep_blocks for efficient partial objects
         all_blocks = self._prep_blocks(
             s=s, z=z,
             single_mask=single_mask,

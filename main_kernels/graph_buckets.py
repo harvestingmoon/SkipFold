@@ -33,9 +33,7 @@ import torch
 import torch.nn as nn
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # Padding helpers
-# ══════════════════════════════════════════════════════════════════════════════
 
 def pad_to_bucket(
     z: torch.Tensor,
@@ -103,9 +101,7 @@ def pad_single_to_bucket(
     return s_padded, token_mask_padded
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # Graph cache entry
-# ══════════════════════════════════════════════════════════════════════════════
 
 @dataclass
 class _GraphEntry:
@@ -116,9 +112,7 @@ class _GraphEntry:
     output_refs: List[torch.Tensor]     # output tensors populated by replay
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # Bucket manager
-# ══════════════════════════════════════════════════════════════════════════════
 
 class GraphBucketManager:
     """Manages pre-captured CUDA Graphs for a fixed set of sequence-length buckets.
@@ -139,7 +133,7 @@ class GraphBucketManager:
         self.buckets = sorted(buckets)
         self._entries: Dict[int, _GraphEntry] = {}
 
-    # ── routing ──────────────────────────────────────────────────────────────
+    # routing
 
     def route(self, seq_len: int) -> int:
         """Return the bucket size to use for a given sequence length."""
@@ -152,7 +146,7 @@ class GraphBucketManager:
         """Return number of padded positions for a given sequence length."""
         return self.route(seq_len) - seq_len
 
-    # ── graph capture ────────────────────────────────────────────────────────
+    # graph capture
 
     def capture_for_module(
         self,
@@ -338,7 +332,7 @@ class GraphBucketManager:
             output_is_tuple=True,
         )
 
-    # ── pool memory instrumentation ──────────────────────────────────────
+    # pool memory instrumentation
 
     def pool_bytes(self, bucket_N) -> int:
         """Return the private-pool size (bytes) for one captured entry."""
@@ -354,7 +348,7 @@ class GraphBucketManager:
         """Sum of private-pool sizes across all captured entries."""
         return sum(self.pool_bytes(k) for k in self._entries)
 
-    # ── replay ───────────────────────────────────────────────────────────────
+    # replay
 
     def copy_inputs(self, bucket_N: int, **tensors: torch.Tensor) -> None:
         """Copy live input tensors into the static buffers for a bucket."""
@@ -404,7 +398,7 @@ class GraphBucketManager:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0 / iters
         return elapsed_ms
 
-    # ── query ────────────────────────────────────────────────────────────────
+    # query
 
     @property
     def captured_buckets(self) -> List[int]:
@@ -418,7 +412,7 @@ class GraphBucketManager:
         self._entries.clear()
         torch.cuda.empty_cache()
 
-    # ── factory ──────────────────────────────────────────────────────────────
+    # factory
 
     @classmethod
     def from_sequence_histogram(

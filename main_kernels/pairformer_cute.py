@@ -379,7 +379,7 @@ class PairformerBlockCute(nn.Module):
         if _attn_chunk_size is None:
             _attn_chunk_size = chunk_size
 
-        # ── Persistent buffer mode ──────────────────────────────────────
+        # Persistent buffer mode
         if self.use_persistent_buffer:
             from persistent_buffer import get_or_create_buffer
             buf = get_or_create_buffer(
@@ -408,7 +408,7 @@ class PairformerBlockCute(nn.Module):
 
             return z_view
 
-        # ── Standard path ───────────────────────────────────────────────
+        # Standard path
         z = self.tri_mul_out_in(
             z=z,
             pair_mask=pair_mask,

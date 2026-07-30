@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
 
-# ── Configuration ──────────────────────────────────────────────────────────
+# Configuration
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_JSON = REPO_ROOT / "tests" / "pareto_results.json"
 OUTPUT_PLOT = REPO_ROOT / "tests" / "pareto_frontier.pdf"
@@ -72,7 +72,7 @@ def compute_effective_blocks(config: dict) -> int | None:
 
 
 def main():
-    # ── Load data ───────────────────────────────────────────────────────
+    # Load data
     if not RESULTS_JSON.exists():
         print(f"Error: {RESULTS_JSON} not found. Run run_pareto_eval.py first.")
         sys.exit(1)
@@ -84,7 +84,7 @@ def main():
         print("Error: No results in JSON.")
         sys.exit(1)
 
-    # ── Separate baseline vs warm-start ──────────────────────────────────
+    # Separate baseline vs warm-start
     baseline_pts = []
     warmstart_pts = []
 
@@ -122,10 +122,10 @@ def main():
     baseline_pts.sort(key=lambda p: p["blocks"])
     warmstart_pts.sort(key=lambda p: p["blocks"])
 
-    # ── Create figure ───────────────────────────────────────────────────
+    # Create figure
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.5))
 
-    # ── Panel 1: TM-score vs Blocks ─────────────────────────────────────
+    # Panel 1: TM-score vs Blocks
     _plot_pareto_panel(
         ax1,
         baseline_pts,
@@ -135,7 +135,7 @@ def main():
         title="(a) Structural Accuracy vs Compute Budget",
     )
 
-    # ── Panel 2: TM-score vs Latency ────────────────────────────────────
+    # Panel 2: TM-score vs Latency
     _plot_pareto_panel(
         ax2,
         baseline_pts,
@@ -145,7 +145,7 @@ def main():
         title="(b) Structural Accuracy vs Wall-Clock Time",
     )
 
-    # ── Suptitle ────────────────────────────────────────────────────────
+    # Suptitle
     fig.suptitle(
         "Warm-Start Recycling: Pareto-Optimal Speed-Accuracy Tradeoff",
         fontsize=15, fontweight="bold", y=1.02,
@@ -153,7 +153,7 @@ def main():
 
     plt.tight_layout()
 
-    # ── Save ────────────────────────────────────────────────────────────
+    # Save
     for fmt, path in [("pdf", OUTPUT_PLOT), ("png", OUTPUT_PLOT_PNG)]:
         fig.savefig(path, format=fmt)
         print(f"  Saved → {path}")
@@ -172,7 +172,7 @@ def _plot_pareto_panel(
     title: str,
 ):
     """Plot one panel of the Pareto frontier."""
-    # ── Baseline curve ──────────────────────────────────────────────────
+    # Baseline curve
     b_x = [p[x_key] for p in baseline_pts]
     b_y = [p["tm_score"] for p in baseline_pts]
 
@@ -191,7 +191,7 @@ def _plot_pareto_panel(
             ha="left", va="top",
         )
 
-    # ── Warm-Start curve ────────────────────────────────────────────────
+    # Warm-Start curve
     ws_x = [p[x_key] for p in warmstart_pts]
     ws_y = [p["tm_score"] for p in warmstart_pts]
 
@@ -214,7 +214,7 @@ def _plot_pareto_panel(
                       edgecolor="#D62728", alpha=0.7),
         )
 
-    # ── Pareto-optimal highlight ───────────────────────────────────────
+    # Pareto-optimal highlight
     # Combine and compute Pareto front
     all_pts = baseline_pts + warmstart_pts
     pareto_x, pareto_y = _compute_pareto_front(all_pts, x_key, "tm_score")
@@ -222,7 +222,7 @@ def _plot_pareto_panel(
         ax.plot(pareto_x, pareto_y, "--", color="black", linewidth=1.0,
                 alpha=0.5, label="Pareto frontier", zorder=1)
 
-    # ── Styling ─────────────────────────────────────────────────────────
+    # Styling
     ax.set_xlabel(x_label, fontweight="bold")
     ax.set_ylabel("TM-score vs Baseline 4-Iter", fontweight="bold")
     ax.set_title(title, fontweight="bold", fontsize=12)

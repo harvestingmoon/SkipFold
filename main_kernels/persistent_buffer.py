@@ -104,7 +104,7 @@ class PersistentPairBuffer:
         self.add_count = 0
 
 
-# ── Global buffer registry ─────────────────────────────────────────────────
+# Global buffer registry
 _BUFFER_REGISTRY: dict[int, PersistentPairBuffer] = {}
 
 
@@ -128,7 +128,7 @@ def clear_buffer_registry() -> None:
     _BUFFER_REGISTRY.clear()
 
 
-# ── CuTeDSL fused in-place add kernel ──────────────────────────────────────
+# CuTeDSL fused in-place add kernel
 _FUSED_ADD_COMPILED = {}
 
 if _CUTE_AVAILABLE:

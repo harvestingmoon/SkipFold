@@ -28,9 +28,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-# ═══════════════════════════════════════════════════════════════════════════
 # Configuration — edit paths here
-# ═══════════════════════════════════════════════════════════════════════════
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATASET_ROOT = REPO_ROOT / "casp16_dataset"
@@ -64,9 +62,7 @@ SHORT_MAX = 299
 MEDIUM_MAX = 800
 
 
-# ═══════════════════════════════════════════════════════════════════════════
 # TM-Score computation (via tmtools Python library)
-# ═══════════════════════════════════════════════════════════════════════════
 
 AA3TO1 = {
     'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C',
@@ -161,9 +157,7 @@ def parse_pdb_ca(pdb_path: str) -> tuple[np.ndarray, str]:
     return np.array(coords, dtype=np.float64), ''.join(seq)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
 # Target selection & dataset creation
-# ═══════════════════════════════════════════════════════════════════════════
 
 def load_all_targets() -> pd.DataFrame:
     """Load targets from the pre-built dataset CSV."""
@@ -219,9 +213,7 @@ def select_targets(df: pd.DataFrame,
     return result.reset_index(drop=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
 # Inference runner
-# ═══════════════════════════════════════════════════════════════════════════
 
 def run_inference(target_id: str, query_json: str, env: dict, label: str) -> dict:
     """Run inference via subprocess, return timing and output paths."""
@@ -281,9 +273,7 @@ def run_inference(target_id: str, query_json: str, env: dict, label: str) -> dic
                 'error': str(e)[:200]}
 
 
-# ═══════════════════════════════════════════════════════════════════════════
 # Main benchmark loop
-# ═══════════════════════════════════════════════════════════════════════════
 
 def main():
     print("=" * 70)
@@ -306,7 +296,7 @@ def main():
     # Step 2: Run baseline and SkipFold
     print(f"\n[2/4] Running inference ({len(selected)} targets)...")
 
-    # ── Checkpoint: load existing results, skip completed targets ──────
+    # Checkpoint: load existing results, skip completed targets
     completed_ids = set()
     existing_results = []
     if RESULTS_CSV.exists():

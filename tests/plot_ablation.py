@@ -29,7 +29,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
 
-# ── Configuration ──────────────────────────────────────────────────────────
+# Configuration
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_JSON = REPO_ROOT / "tests" / "sweep_block_skip.json"
 OUTPUT_PLOT = REPO_ROOT / "tests" / "ablation_block_skip.pdf"
@@ -100,7 +100,7 @@ def find_phase_transition(forward_pts: list[dict], threshold: float = 0.90) -> i
 
 
 def main():
-    # ── Load data ───────────────────────────────────────────────────────
+    # Load data
     if not RESULTS_JSON.exists():
         print(f"Error: {RESULTS_JSON} not found. Run sweep_block_skip.py first.")
         print("(If sweep is still running, wait for it to finish.)")
@@ -116,7 +116,7 @@ def main():
         print("Error: Need both forward and inverted sweep data.")
         sys.exit(1)
 
-    # ── Extract data ────────────────────────────────────────────────────
+    # Extract data
     fwd_skip = [p["skip_value"] for p in forward]
     fwd_tm = [p.get("tm_score") for p in forward]
     fwd_time = [p.get("pairformer_time_ms") for p in forward]
@@ -133,27 +133,23 @@ def main():
     # Find phase transition
     transition_k = find_phase_transition(forward, threshold=0.90)
 
-    # ── Create figure ───────────────────────────────────────────────────
+    # Create figure
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6))
 
-    # ═══════════════════════════════════════════════════════════════════
     # PANEL (a): TM-score vs Blocks Skipped
-    # ═══════════════════════════════════════════════════════════════════
     _plot_tm_vs_skip(
         ax1, forward, inverted, ref_1iter, ref_2iter,
         fwd_skip, fwd_tm, inv_skip, inv_tm, ref1_tm, ref2_tm,
         transition_k,
     )
 
-    # ═══════════════════════════════════════════════════════════════════
     # PANEL (b): TM-score vs Inference Latency
-    # ═══════════════════════════════════════════════════════════════════
     _plot_tm_vs_latency(
         ax2, forward, inverted, ref_1iter,
         fwd_time, fwd_tm, inv_time, inv_tm, ref1_time, ref1_tm,
     )
 
-    # ── Suptitle ────────────────────────────────────────────────────────
+    # Suptitle
     fig.suptitle(
         "Block-Skip Ablation: T0271s6 (587 residues, H100 80GB)",
         fontsize=16, fontweight="bold", y=1.02,
@@ -161,7 +157,7 @@ def main():
 
     plt.tight_layout()
 
-    # ── Save ────────────────────────────────────────────────────────────
+    # Save
     for fmt, path in [("pdf", OUTPUT_PLOT), ("png", OUTPUT_PLOT_PNG)]:
         fig.savefig(path, format=fmt)
         print(f"  Saved → {path}")
@@ -173,7 +169,7 @@ def main():
     plt.close()
 
 
-# ── Panel (a): TM-score vs Blocks Skipped ─────────────────────────────────
+# Panel (a): TM-score vs Blocks Skipped
 
 def _plot_tm_vs_skip(
     ax,
@@ -185,7 +181,7 @@ def _plot_tm_vs_skip(
 ):
     """Panel (a): The mechanistic 'smoking gun' — TM-score vs blocks skipped."""
 
-    # ── Forward skip curve (the warm-start story) ───────────────────────
+    # Forward skip curve (the warm-start story)
     valid_fwd = [(k, t) for k, t in zip(fwd_skip, fwd_tm) if t is not None]
     if valid_fwd:
         fk, ft = zip(*valid_fwd)
@@ -195,7 +191,7 @@ def _plot_tm_vs_skip(
                 label="Forward Skip (skip first $k$ blocks)\n"
                       "→ Warm-Start Recycling")
 
-    # ── Inverted skip curve (negative control) ──────────────────────────
+    # Inverted skip curve (negative control)
     valid_inv = [(k, t) for k, t in zip(inv_skip, inv_tm) if t is not None]
     if valid_inv:
         ik, it = zip(*valid_inv)
@@ -205,7 +201,7 @@ def _plot_tm_vs_skip(
                 label="Inverted Skip (skip last $k$ blocks)\n"
                       "→ Negative Control")
 
-    # ── Reference lines ─────────────────────────────────────────────────
+    # Reference lines
     # 1-Iter label: right portion of plot, above its line.
     # 2-Iter Full label: left portion of plot, below its line.
     # Using get_yaxis_transform() so x is an axes fraction and y is data units.
@@ -225,7 +221,7 @@ def _plot_tm_vs_skip(
                 fontsize=8.5, color="#2CA02C", va="top", ha="left",
                 transform=ax.get_yaxis_transform())
 
-    # ── Zone backgrounds (subtle) ────────────────────────────────────────
+    # Zone backgrounds (subtle)
     # Zone A (0–7):  Input Processing — safe to skip
     ax.axvspan(0, 8, alpha=0.06, color="#2CA02C", zorder=0)
     # ax.text(4, 1.045, "Zone A\n(safe)", fontsize=7.5, color="#2CA02C",
@@ -244,7 +240,7 @@ def _plot_tm_vs_skip(
     #         ha="center", va="top", fontweight="bold",
     #         transform=ax.get_xaxis_transform())
 
-    # ── 8-block floor shading (40–48) ───────────────────────────────────
+    # 8-block floor shading (40–48)
     # recycle_pipeline enforces min(48−k, 8) → for k ≥ 40, only 8 blocks
     # actually execute.  All k∈[40,48] therefore produce identical results.
     ax.axvspan(40, 48, alpha=0.10, color="orange", zorder=0)
@@ -258,7 +254,7 @@ def _plot_tm_vs_skip(
     #     zorder=10,
     # )
 
-    # ── Phase transition annotation ─────────────────────────────────────
+    # Phase transition annotation
     if transition_k is not None:
         ax.axvline(x=transition_k, color="purple", linewidth=1.2,
                    linestyle="-.", alpha=0.7, zorder=3)
@@ -275,7 +271,7 @@ def _plot_tm_vs_skip(
             zorder=10,
         )
 
-    # ── Selective annotations on forward curve ──────────────────────────
+    # Selective annotations on forward curve
     # Only annotate k=0 (starting point) and k=40 (floor entry / optimum).
     # The 8-block floor region is already described by the shaded span.
     for pt in forward:
@@ -294,7 +290,7 @@ def _plot_tm_vs_skip(
             )
 
 
-    # ── Style ───────────────────────────────────────────────────────────
+    # Style
     ax.set_xlabel("Blocks Skipped in Iteration 1 ($k$)", fontweight="bold")
     ax.set_ylabel("TM-score vs Baseline 4-Iter", fontweight="bold")
     ax.set_title("(a) Structural Accuracy vs Blocks Skipped", fontweight="bold")
@@ -307,7 +303,7 @@ def _plot_tm_vs_skip(
     ax.yaxis.set_major_formatter(mticker.FormatStrFormatter('%.2f'))
 
 
-# ── Panel (b): TM-score vs Inference Latency ──────────────────────────────
+# Panel (b): TM-score vs Inference Latency
 
 def _plot_tm_vs_latency(
     ax,
@@ -318,7 +314,7 @@ def _plot_tm_vs_latency(
 ):
     """Panel (b): Same data, but x-axis = inference latency."""
 
-    # ── Forward skip ────────────────────────────────────────────────────
+    # Forward skip
     valid_fwd = [(t, tm) for t, tm in zip(fwd_time, fwd_tm)
                  if t is not None and tm is not None and t > 0]
     if valid_fwd:
@@ -328,7 +324,7 @@ def _plot_tm_vs_latency(
                 markeredgecolor="#B02020", zorder=5,
                 label="Forward Skip (warm-start)")
 
-    # ── Inverted skip ───────────────────────────────────────────────────
+    # Inverted skip
     valid_inv = [(t, tm) for t, tm in zip(inv_time, inv_tm)
                  if t is not None and tm is not None and t > 0]
     if valid_inv:
@@ -338,13 +334,13 @@ def _plot_tm_vs_latency(
                 markeredgecolor="#7F7F7F", zorder=4,
                 label="Inverted Skip (negative control)")
 
-    # ── 1-iteration reference ───────────────────────────────────────────
+    # 1-iteration reference
     if ref1_time is not None and ref1_tm is not None:
         ax.scatter([ref1_time], [ref1_tm], marker="*", s=250,
                    color="#1F77B4", edgecolors="black", linewidth=0.8,
                    zorder=10, label="1-Iter Baseline (no recycle)")
 
-    # ── Pareto-optimal annotations ──────────────────────────────────────
+    # Pareto-optimal annotations
     # Only label key inflection / reference points.  Alternate label direction
     # (above vs below the marker) based on index to avoid stacking.
     LABEL_KS = {0, 16, 40, 48}
@@ -375,7 +371,7 @@ def _plot_tm_vs_latency(
                 zorder=10,
             )
 
-    # ── Style ───────────────────────────────────────────────────────────
+    # Style
     ax.set_xlabel("PairFormer Inference Latency (ms)", fontweight="bold")
     ax.set_ylabel("TM-score vs Baseline 4-Iter", fontweight="bold")
     ax.set_title("(b) Structural Accuracy vs Wall-Clock Time", fontweight="bold")

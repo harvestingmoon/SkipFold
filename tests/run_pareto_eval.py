@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-# ── Configuration ──────────────────────────────────────────────────────────
+# Configuration
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_BASE = REPO_ROOT / "pareto_outputs"
 RESULTS_JSON = REPO_ROOT / "tests" / "pareto_results.json"
@@ -35,14 +35,14 @@ TARGETS = [
     REPO_ROOT / "casp16_ablation" / "queries" / "T0271s6.json",
 ]
 
-# ── Pareto Configurations ──────────────────────────────────────────────────
+# Pareto Configurations
 # (label, OF3_NUM_RECYCLES, OF3_WARMSTART_SCHEDULE)
 # num_recycles = N means N+1 total iterations (recycles 0 = train, 3 = inference)
 # Schedule "none" means standard execution (no block skipping)
 # Warm-start configs use num_recycles=3 (4 iters) and skip blocks
 
 PARETO_CONFIGS = [
-    # ── Below 92: now achievable with min 2 blocks/iter ───────────────
+    # Below 92: now achievable with min 2 blocks/iter
     # trunk = 48 + max(2, 48-s1) + max(2, 48-s2) + max(2, 48-s3)
     # total ≈ trunk + 20
 
@@ -53,7 +53,7 @@ PARETO_CONFIGS = [
     ("WS-88", 3, "0,40,44,44"),   # 48+8+4+4 = 64 trunk → 84 total (alt)
 ]
 
-# ── Helpers ────────────────────────────────────────────────────────────────
+# Helpers
 
 AA3TO1 = {
     'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C',
@@ -233,7 +233,7 @@ def compute_all_tm_scores(results: list[dict], ref_target: str) -> None:
         print(f"  [{r['label']}] TM-score = {tm:.4f}")
 
 
-# ── Main ───────────────────────────────────────────────────────────────────
+# Main
 
 def main():
     print("=" * 70)
@@ -278,7 +278,7 @@ def main():
 
         all_results.extend(target_results)
 
-    # ── Save results ────────────────────────────────────────────────────
+    # Save results
     RESULTS_JSON.parent.mkdir(parents=True, exist_ok=True)
     with open(RESULTS_JSON, "w") as f:
         json.dump(all_results, f, indent=2)

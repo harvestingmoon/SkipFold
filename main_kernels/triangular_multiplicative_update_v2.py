@@ -66,7 +66,7 @@ except Exception:
 	TensorOpGemm = None
 	_CUTE_TRI_MUL_AVAILABLE = False
 
-# ── cuEquivariance exact fused TMU (optional backend) ─────────────────────
+# cuEquivariance exact fused TMU (optional backend)
 try:
 	import cuequivariance_torch as _cueq
 	import cuequivariance_ops_torch as _cueq_ops  # compiled kernel library
@@ -465,7 +465,6 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		x = x.permute(*range(x.ndim - 3), -2, -1, -3).contiguous()
 		return x
 
-	# =========================================================================
 	@torch.no_grad()
 	def profile_breakdown(self, z: torch.Tensor, mask: torch.Tensor | None = None, iters: int = 30) -> dict:
 		if mask is None:
@@ -544,7 +543,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 		if mask is None:
 			mask = z.new_ones(z.shape[:-1])
 
-		# === cuEquivariance exact fused TMU (highest priority) ================
+		# cuEquivariance exact fused TMU (highest priority)
 		if (self.use_cueq or use_cueq_triangle_kernels) and _CUEQ_AVAILABLE:
 			self.last_combine_backend = "cuequivariance"
 			direction = "outgoing" if self.outgoing else "incoming"
@@ -566,14 +565,13 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 				g_out_bias=self.linear_g.bias,
 			)
 
-		# =====================================================================
 
 		mask = mask.unsqueeze(-1)
 
 		z_norm = self.layer_norm_in(z)
 		N_seq = z.shape[-2]
 
-		# === SAD-HODLR Fast Path (shifted anchor-dilated, no pooling/random) ===
+		# SAD-HODLR Fast Path (shifted anchor-dilated, no pooling/random)
 		if self.use_sad_hodlr and N_seq >= self.count_hodlr_min_tokens:
 			ab = self.sigmoid(self.linear_ab_g(z_norm))
 			ab = ab * self.linear_ab_p(z_norm)
@@ -606,7 +604,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 				return x * g
 			# else: depth-gating said "use exact" — fall through to standard path
 
-		# === Count-HODLR / Nyström Fast Path ===
+		# Count-HODLR / Nyström Fast Path
 		# Only activate for sequences long enough for the approximation to be valid.
 		if (self.use_count_hodlr or self.use_nystrom) and N_seq >= self.count_hodlr_min_tokens:
 			# Compute GATED projections (gate + projection applied BEFORE sketching)
@@ -666,7 +664,7 @@ class TriangularMultiplicativeUpdateV2(nn.Module):
 			x = x * g
 			return x
 
-		# === Standard O(N^3) Paths ===
+		# Standard O(N^3) Paths
 		# Fused input projection path.
 		ab = self.sigmoid(self.linear_ab_g(z_norm))
 		ab = ab * self.linear_ab_p(z_norm)

@@ -1,35 +1,7 @@
 """Entry point called by run_openfold_kernels.sh.
 
-Applies kernel patches then runs openfold3 predict. Executed as a file
-(not a heredoc) so multiprocessing forkserver can re-import it cleanly.
-
-The top-level code is guarded by `if __name__ == "__main__":` so that
-DataLoader worker processes that re-import this module do not re-run
-inference.
-
-Args (positional via sys.argv):
-    1  query_json
-    2  ckpt_path
-    3  output_dir
-    4  use_fa4       ("true"/"false")
-    5  use_hodlr     ("true"/"false")
-    6  msa_server    ("true"/"false")
-    18 graph_min_tokens
-    19 graph_max_tokens
-    20 graph_bucket_sizes
-    21 graph_mode
-    22 superblock_size
-    23 precision
-    24 chunk_size
-    25 per_sample_token_cutoff
-    26 use_cutedsl_transition
-    27 use_deepfusion_transition
-    28 use_fused_qkv_triangle_attention
-    29 use_parallel_tmu
-    30 use_torch_compile
-    31 use_persistent_buffer
-    32 use_warmstart_recycle
-    33+ optional --runner-yaml <path>
+Applies kernel patches then runs openfold3 predict. All configuration
+is passed via environment variables (OF3_*), not command-line flags.
 """
 
 if __name__ == "__main__":
@@ -86,7 +58,7 @@ if __name__ == "__main__":
             runner_yaml = sys.argv[i + 1]
             break
 
-    # ── apply kernel patch BEFORE any openfold3 model code is imported ───────
+    # apply kernel patch BEFORE any openfold3 model code is imported
     import patch_pairblock
     patch_pairblock.apply(
         use_fa4=use_fa4,
@@ -116,11 +88,11 @@ if __name__ == "__main__":
         use_cueq=use_cueq,
     )
 
-    # ── now it is safe to import openfold3 ───────────────────────────────────
+    # now it is safe to import openfold3
     from openfold3.run_openfold import predict
 
     os.makedirs(output_dir, exist_ok=True)
-    # ── optional num_recycles override (for Pareto baseline) ─────────────
+    # optional num_recycles override (for Pareto baseline)
     num_recycles_override = os.environ.get("OF3_NUM_RECYCLES", "")
     if num_recycles_override.strip():
         num_recycles_override = int(num_recycles_override)
@@ -144,6 +116,11 @@ if __name__ == "__main__":
         runner_cfg.setdefault("model_update", {}).setdefault("custom", {}).setdefault(
             "architecture", {}
         ).setdefault("shared", {})["num_recycles"] = num_recycles_override
+    # optional multi-seed override (OF3_SEEDS=42,123,777)
+    seeds_override = os.environ.get("OF3_SEEDS", "")
+    if seeds_override.strip():
+        seed_list = [int(s.strip()) for s in seeds_override.split(",")]
+        runner_cfg.setdefault("experiment_settings", {})["seeds"] = seed_list
     effective_runner_yaml = Path(output_dir) / "_openfoldkernels_runner.yaml"
     with open(effective_runner_yaml, "w") as f:
         yaml.safe_dump(runner_cfg, f, sort_keys=False)
@@ -156,7 +133,7 @@ if __name__ == "__main__":
     ]
     args += ["--runner-yaml", str(effective_runner_yaml)]
 
-    # ── optional torch profiler (OF3_PROFILE=true) ───────────────────────────
+    # optional torch profiler (OF3_PROFILE=true)
     if os.environ.get("OF3_PROFILE", "false").lower() == "true":
         import torch
         from torch.profiler import profile, ProfilerActivity
@@ -193,7 +170,7 @@ if __name__ == "__main__":
         patch_pairblock.reset_pairformer_time()
         predict.main(args, standalone_mode=False)
 
-    # ── report PairFormer GPU time ───────────────────────────────────────
+    # report PairFormer GPU time
     import json as _json
     pf_summary = patch_pairblock.get_pairformer_timing_summary()
     pf_summary.setdefault("pairformer_config", {})["runner_precision"] = precision
@@ -205,7 +182,7 @@ if __name__ == "__main__":
     with open(timing_json, "w") as f:
         _json.dump(pf_summary, f, indent=2)
 
-    # ── dump convergence norms ──────────────────────────────────────────
+    # dump convergence norms
     conv_norms = patch_pairblock.get_convergence_norms()
     if conv_norms:
         conv_json = os.path.join(timing_dir, "convergence_norms.json")

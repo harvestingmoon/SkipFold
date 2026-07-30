@@ -1,9 +1,90 @@
+# OpenFold Kernels Requirements
+# ==============================
+# Optimized CUDA kernels for AlphaFold3-style models
+#
+# **NEW**: CountSketch Triangle Multiplicative Update (TMU)
+#   - Reduces O(N^3) → O(N^2 * 128) complexity via randomized sketching
+#   - Fully fused CuTe CUDA kernel with TMA/WGMMA pipeline (SM90+)
+#   - ~4-10x speedup on large pair representations (N >= 256)
+#   - Requires H100/H200/Blackwell GPUs for CuTe kernel (PyTorch fallback available)
+
+# Core Dependencies
+# -----------------
 torch>=2.0.0              # PyTorch - main deep learning framework
 ml-collections>=0.1.1     # Configuration management (ConfigDict)
+
+# CUDA Kernel Dependencies
+# -------------------------
+# For FA4 (FlashAttention4) and CuTE (Cute Tensor Expressions) kernels
 flash-attn>=2.7.0         # FlashAttention with cute interface (requires CUDA, SM90+/H100)
 nvidia-cutlass>=3.9.0     # NVIDIA CUTLASS library for high-performance CUDA kernels
 cuda-python>=12.0.0       # CUDA Python bindings for low-level GPU operations
+
+# Optional Dependencies
+# ----------------------
 triton>=2.0.0             # Triton compiler for GPU kernels (used in reference implementations)
+
+# OpenFold3 Dependencies
+# -----------------------
+# Required by openfold3 modules:
 gemmi>=0.7.0              # Molecular structure library
 scipy>=1.13.0             # Scientific computing library
 biotite>=1.6.0            # Computational biology library
+
+# External Dependencies (Manual Installation)
+# --------------------------------------------
+# The kernels require OpenFold3 modules from the openfold-3 repository:
+#   - openfold3.core.model.primitives
+#   - openfold3.core.model.layers
+#   - openfold3.core.utils.*
+#   - openfold3.core.config.*
+#
+# To use:
+#   Add openfold-3 path to PYTHONPATH:
+#     export PYTHONPATH="${PYTHONPATH}:/path/to/openfold-3"
+#   Or use sys.path.insert() in Python scripts
+
+# Development/Testing Dependencies
+# ---------------------------------
+# These are optional but useful for running tests:
+# pytest>=7.0.0
+# numpy>=1.24.0
+
+# Hardware Requirements
+# ---------------------
+# - NVIDIA GPU with CUDA support
+# - For FA4 kernels: SM90+ architecture (H100, H200, etc.)
+# - **For CountSketch TMU CuTe kernel: SM90+ (H100, H200, Blackwell)**
+#   * PyTorch fallback available for older GPUs (slower, still O(N^2 * r))
+# - CUDA Toolkit 12.0+ recommended
+# - Recommended: 80GB+ GPU memory for large models (N=512+)
+
+# Installation Notes
+# -------------------
+# 1. Install PyTorch with CUDA support first:
+#    conda install pytorch pytorch-cuda=12.1 -c pytorch -c nvidia
+#
+# 2. Install flash-attn (requires compilation):
+#    pip install flash-attn --no-build-isolation
+#
+# 3. Install nvidia-cutlass:
+#    pip install nvidia-cutlass
+#
+# 4. Install remaining dependencies:
+#    pip install -r requirements.txt
+#
+# 5. (Optional) Set CUTLASS_PATH for CountSketch kernel compilation:
+#    export CUTLASS_PATH=/path/to/cutlass  # Or let it auto-detect from pip install
+#
+# 6. Verify CountSketch kernel:
+#    python -c "from kernels.cute import triangle_multiply_sketch_forward; print('OK')"
+#
+# Performance Tuning
+# ------------------
+# CountSketch TMU sketch_rank parameter (default: 128):
+#   - Lower rank (64): Faster, less accurate approximation
+#   - Higher rank (256): Slower, more accurate approximation
+#   - Trade-off: accuracy vs speed, test for your specific use case
+#
+# For maximum performance on H100+:
+#   use_countsketch=True, use_countsketch_cute_kernel=True, sketch_rank=128

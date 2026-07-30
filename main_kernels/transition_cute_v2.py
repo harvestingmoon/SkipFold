@@ -19,7 +19,7 @@ import openfold3.core.config.default_linear_init_config as lin_init
 from openfold3.core.model.layers.transition import ReLUTransitionLayer, Transition
 from openfold3.core.model.primitives import LayerNorm, Linear, SwiGLU
 
-# ── FP8 transition support (optional, graceful if not importable) ────────────
+# FP8 transition support (optional, graceful if not importable)
 try:
     from precision_policy import get_precision_policy, _linear_fp8, _FP8_AVAILABLE
 except ImportError:

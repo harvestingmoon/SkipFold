@@ -80,9 +80,7 @@ class FP8Linear(nn.Module):
         return self.linear.bias
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # Drop-in transition modules
-# ══════════════════════════════════════════════════════════════════════════════
 
 class FP8ReLUTransition(nn.Module):
     """ReLU transition with FP8 GEMMs, BF16 everything else.
@@ -181,9 +179,7 @@ class FP8SwiGLUTransition(nn.Module):
         return x
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # Convenience factory
-# ══════════════════════════════════════════════════════════════════════════════
 
 def make_fp8_transition(
     transition_type: str,

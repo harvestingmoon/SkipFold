@@ -76,7 +76,7 @@ def countsketch_tmu_bmm_forward(
     hash_map = hash_map.to(device)
     sign_map = sign_map.to(dtype).to(device)
     
-    # === Stage 1: Sketch weight matrices (tiny: c_hidden×c_z → sketch_rank×c_z) ===
+    # Stage 1: Sketch weight matrices (tiny: c_hidden×c_z → sketch_rank×c_z)
     W_A_sketched = torch.zeros(sketch_rank, c_z, device=device, dtype=dtype)
     W_A_signed = w_a * sign_map.unsqueeze(1)          # [c_hidden, c_z]
     W_A_sketched.scatter_add_(0, hash_map.unsqueeze(1).expand(-1, c_z), W_A_signed)
@@ -85,11 +85,11 @@ def countsketch_tmu_bmm_forward(
     W_B_signed = w_b * sign_map.unsqueeze(1)
     W_B_sketched.scatter_add_(0, hash_map.unsqueeze(1).expand(-1, c_z), W_B_signed)
     
-    # === Stage 2: Project Z directly to sketch_rank (cuBLAS contraction, no large intermediate) ===
+    # Stage 2: Project Z directly to sketch_rank (cuBLAS contraction, no large intermediate)
     a_sketch = torch.einsum('bijd,rd->bijr', z, W_A_sketched)   # [batch, N, N, sketch_rank]
     b_sketch = torch.einsum('bijd,rd->bijr', z, W_B_sketched)
     
-    # === Stage 3: Sketched outer product (pure cuBLAS bmm — same as baseline!) ===
+    # Stage 3: Sketched outer product (pure cuBLAS bmm — same as baseline!)
     if outgoing:
         a_bmm = a_sketch.permute(0, 3, 1, 2).reshape(batch * sketch_rank, N, N)
         b_bmm = b_sketch.permute(0, 3, 2, 1).reshape(batch * sketch_rank, N, N)
@@ -104,9 +104,7 @@ def countsketch_tmu_bmm_forward(
     return result.reshape(orig_shape[:-1] + (sketch_rank,))
 
 
-# ============================================================================
 # Legacy Alias for Backward Compatibility
-# ============================================================================
 
 def countsketch_tmu_pytorch_fallback(
     z: torch.Tensor,
@@ -126,9 +124,7 @@ def countsketch_tmu_pytorch_fallback(
     )
 
 
-# ============================================================================
 # CountSketch channel primitives (sketch the GATED activations, not weights)
-# ============================================================================
 
 def countsketch_channel(
     x: torch.Tensor,              # [..., c_hidden]
@@ -176,9 +172,7 @@ def countsketch_unsketch(
     return x_cs[..., hash_idx]  # [..., c_hidden], no sign multiplication
 
 
-# ============================================================================
 # Nyström TMU — spatial index sampling (unbiased, no hash collisions)
-# ============================================================================
 
 def nystrom_tmu_forward(
     a: torch.Tensor,              # [batch, N, N, c_hidden] — GATED projection
@@ -223,12 +217,12 @@ def nystrom_tmu_forward(
     M = max(32, min(N, (N + sampling_divisor - 1) // sampling_divisor))
     scale = N / M  # unbiased estimator scaling
     
-    # === Phase 1: Sample M spatial indices uniformly ===
+    # Phase 1: Sample M spatial indices uniformly
     rng = torch.Generator(device=device).manual_seed(rng_seed) if rng_seed is not None else None
     sample = torch.randperm(N, generator=rng, device=device)[:M]  # [M]
     sample = sample.sort()[0]  # sort for coalesced memory access
     
-    # === Phase 2: Nyström approximation of the outer product ===
+    # Phase 2: Nyström approximation of the outer product
     if outgoing:
         # k-dim is dim 2: sample along axis 2
         a_sub = a[:, :, sample, :]  # [batch, N, M, c_hidden]
@@ -242,7 +236,7 @@ def nystrom_tmu_forward(
     
     x_nystrom = x_nystrom * scale  # unbiased scaling
     
-    # === Phase 3: Exact diagonal blocks (overwrite Nyström on diagonals) ===
+    # Phase 3: Exact diagonal blocks (overwrite Nyström on diagonals)
     # IMPORTANT: x[i,j] = sum_{k=0}^{N-1} a[i,k]*b[j,k].  The k-axis must
     # span ALL N positions, not just the block [s,e).  Using a[:, s:e, s:e, :]
     # would silently restrict k to [s,e) — missing ~(N-B)/N of the sum.
@@ -271,9 +265,7 @@ def nystrom_tmu_forward(
     )
 
 
-# ============================================================================
 # Count-HODLR TMU V2 — sketches GATED activations (correct)
-# ============================================================================
 
 
 def count_hodlr_tmu_forward_v2(
@@ -322,11 +314,11 @@ def count_hodlr_tmu_forward_v2(
     device = a.device
     dtype = a.dtype
     
-    # === Phase 1: CountSketch gated activations along channel dim ===
+    # Phase 1: CountSketch gated activations along channel dim
     a_cs = countsketch_channel(a, hash_map, sign_map, sketch_rank)  # [batch, N, N, r]
     b_cs = countsketch_channel(b, hash_map, sign_map, sketch_rank)  # [batch, N, N, r]
     
-    # === Phase 2: Sketched bmm (O(N³ × r) instead of O(N³ × c_hidden)) ===
+    # Phase 2: Sketched bmm (O(N³ × r) instead of O(N³ × c_hidden))
     if outgoing:
         a_bmm = a_cs.permute(0, 3, 1, 2).reshape(batch * sketch_rank, N, N)
         b_bmm = b_cs.permute(0, 3, 2, 1).reshape(batch * sketch_rank, N, N)
@@ -336,7 +328,7 @@ def count_hodlr_tmu_forward_v2(
     z_sketched = torch.bmm(a_bmm, b_bmm)
     z_sketched = z_sketched.reshape(batch, sketch_rank, N, N).permute(0, 2, 3, 1).contiguous()
     
-    # === Phase 3: Exact diagonal blocks (exact bmm on gated a,b) ===
+    # Phase 3: Exact diagonal blocks (exact bmm on gated a,b)
     # IMPORTANT: x[i,j] = sum_{k=0}^{N-1} a[i,k]*b[j,k].  k must span ALL N,
     # not just the block [s,e).  The square slice a[:, s:e, s:e, :] was wrong.
     G = (N + block_size - 1) // block_size
@@ -362,9 +354,7 @@ def count_hodlr_tmu_forward_v2(
     )
 
 
-# ============================================================================
 # Legacy: old count_hodlr_tmu_forward (kept for backward compat, use V2!)
-# ============================================================================
 
 
 def count_hodlr_tmu_forward(
@@ -399,9 +389,7 @@ def countsketch_tmu_pytorch_fallback(
     )
 
 
-# ============================================================================
 # Count-HODLR TMU (CuTe DSL CountSketch + exact dense diagonal splice)
-# ============================================================================
 
 def count_hodlr_tmu_forward(
     z: torch.Tensor,              # [batch, N, N, c_z] (for CuTe sketch path)
@@ -452,12 +440,12 @@ def count_hodlr_tmu_forward(
     device = z.device
     dtype = z.dtype
     
-    # === Phase 1: Global CountSketch (CuTe kernel or PyTorch fallback) ===
+    # Phase 1: Global CountSketch (CuTe kernel or PyTorch fallback)
     z_sketched = countsketch_tmu_cute_forward(
         z, w_a, w_b, hash_map, sign_map, sketch_rank, outgoing
     )  # [batch, N, N, sketch_rank]
     
-    # === Phase 2: Exact diagonal blocks (use pre-projected a, b) ===
+    # Phase 2: Exact diagonal blocks (use pre-projected a, b)
     # Do NOT allocate full N×N×c_hidden. Instead return per-block tensors.
     # At N=6144 the dense allocation would be ~9.6 GB vs ~200 MB for blocks.
     G = (N + block_size - 1) // block_size

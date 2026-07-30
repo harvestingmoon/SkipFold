@@ -29,7 +29,7 @@ import torch
 from typing import Tuple, List, Optional
 
 
-# ── Optional torch.compile ────────────────────────────────────────────────
+# Optional torch.compile
 _HAS_COMPILE = hasattr(torch, 'compile')
 
 
@@ -126,12 +126,12 @@ def sad_hodlr_tmu_forward(
         x_sad:    [*, N, N, c_hidden] — SAD-approximated bmm result.
         diag_blocks: list of (start, end, block_tensor) for exact splice.
     """
-    # ── Depth gating ────────────────────────────────────────────────────
+    # Depth gating
     if total_tmu_layers > 0:
         if layer_idx < early_exact_layers or layer_idx >= late_exact_layers:
             return None  # "use exact path"
 
-    # ── Shape extraction ─────────────────────────────────────────────────
+    # Shape extraction
     orig_shape = a.shape
     *batch_dims, N, _, c_hidden = orig_shape
     a = a.reshape(-1, N, N, c_hidden)
@@ -140,7 +140,7 @@ def sad_hodlr_tmu_forward(
     device = a.device
     dtype = a.dtype
 
-    # ── Phase 1: Build deterministic k-index set ─────────────────────────
+    # Phase 1: Build deterministic k-index set
     # Stride offset cycles per layer
     offset = layer_idx % dilation
 
@@ -157,7 +157,7 @@ def sad_hodlr_tmu_forward(
     k_indices = torch.cat([stride_indices, anchor_indices]).unique(sorted=True)
     M = k_indices.shape[0]
 
-    # ── Phase 2: Compute exact outer product on selected k-tokens ────────
+    # Phase 2: Compute exact outer product on selected k-tokens
     # Uses torch.bmm (cuBLAS) — same backend as the exact TMU's combine step.
     if outgoing:
         a_sub = a[:, :, k_indices, :]   # [batch, N, M, c_hidden]
@@ -168,7 +168,7 @@ def sad_hodlr_tmu_forward(
         b_sub = b[:, k_indices, :, :]   # [batch, M, N, c_hidden]
         x_sad = _bmm_combine_incoming(a_sub, b_sub)
 
-    # ── Phase 3: Exact diagonal blocks (BMM-optimized) ───────────────────
+    # Phase 3: Exact diagonal blocks (BMM-optimized)
     G = (N + block_size - 1) // block_size
     diag_blocks: List[Tuple[int, int, torch.Tensor]] = []
     for g in range(G):

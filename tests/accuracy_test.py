@@ -1,6 +1,5 @@
 """
 CASP16 Ablation Study — Accuracy Test
-======================================
 Filters CASP16 regular-category proteins with sequence length > 512,
 then runs OpenFold3 inference under four configurations:
 
@@ -270,7 +269,7 @@ def mean_plddt(conf_json: Path) -> float | None:
         return None
 
 
-# ─── Shared Cα parsing + Kabsch ─────────────────────────────────────────────
+# Shared Cα parsing + Kabsch
 
 def _get_ca_coords(path: Path) -> dict[tuple, np.ndarray]:
     """Return dict of (chain_name, residue_number) → Cα [x,y,z]."""
@@ -319,7 +318,7 @@ def _common_ca(cif_a: Path, cif_b: Path) -> tuple[np.ndarray, np.ndarray, list] 
         return None
 
 
-# ─── Cα RMSD ────────────────────────────────────────────────────────────────
+# Cα RMSD
 
 def ca_rmsd(cif_a: Path, cif_b: Path) -> float | None:
     """Compute Cα RMSD (Å) between two CIF structures with Kabsch superposition.
@@ -337,7 +336,7 @@ def ca_rmsd(cif_a: Path, cif_b: Path) -> float | None:
     return float(np.sqrt(np.mean(np.sum(diff**2, axis=1))))
 
 
-# ─── TM-score ───────────────────────────────────────────────────────────────
+# TM-score
 
 def tm_score(
     cif_pred: Path,
@@ -390,7 +389,7 @@ def tm_score(
     return float(np.mean(1.0 / (1.0 + (di / d0) ** 2)))
 
 
-# ─── lDDT (local Distance Difference Test) ──────────────────────────────────
+# lDDT (local Distance Difference Test)
 
 def _lddt_distance_matrix(coords: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:
     """Compute all-vs-all Cα distance matrix [L, L]."""
@@ -488,7 +487,7 @@ def lddt(
     }
 
 
-# ─── GDT-TS (Global Distance Test – Total Score) ────────────────────────────
+# GDT-TS (Global Distance Test – Total Score)
 
 def gdt_ts(
     cif_pred: Path,
@@ -547,7 +546,8 @@ def gdt_ts(
     return float(np.mean(scores)) / L
 
 
-# ─── main ───────────────────────────────────────────────────────────────────
+
+# main
 
 def main():
     parser = argparse.ArgumentParser(description="CASP16 ablation study")
@@ -586,7 +586,7 @@ def main():
     )
     args = parser.parse_args()
 
-    # ── Filter configs if --configs specified ────────────────────────────
+    # Filter configs if --configs specified
     global CONFIGS
     if args.configs:
         requested = set(args.configs.split(","))
@@ -604,7 +604,7 @@ def main():
     query_dir = out_root / "queries"
     query_dir.mkdir(exist_ok=True)
 
-    # ── 1. Select targets ────────────────────────────────────────────────────
+    # 1. Select targets
     print("\n" + "=" * 70)
     print("  CASP16 Ablation Study")
     print("=" * 70)
@@ -653,7 +653,7 @@ def main():
     for t in selected:
         print(f"    {t['id']:20s}  {t['length']:5d} residues")
 
-    # ── 2. Build query JSONs ─────────────────────────────────────────────────
+    # 2. Build query JSONs
     print("\n[2/4] Creating query JSON files...")
     for t in selected:
         qpath = query_dir / f"{t['id']}.json"
@@ -661,7 +661,7 @@ def main():
         t["query_json"] = qpath
         print(f"  {t['id']:20s} → {qpath}")
 
-    # ── 3. Run inference ─────────────────────────────────────────────────────
+    # 3. Run inference
     print(f"\n[3/4] Running inference (4 configs × {len(selected)} targets)...")
     print("  MSA is fetched fresh per target, then reused across the 4 configs.\n")
 
@@ -754,7 +754,7 @@ def main():
             print(f"    {'✓' if success else '✗'} {cfg['label']} — {pstr}{pf_str}")
             first_config = False
 
-    # ── 4. Compute structural metrics vs baseline ────────────────────────────
+    # 4. Compute structural metrics vs baseline
     print("\n[4/4] Computing structural metrics vs Baseline...")
     print(f"  {'Target':<18} {'Config':<14} {'RMSD':>8} {'TM':>7} {'lDDT':>7} {'GDT-TS':>7}")
     print("  " + "-" * 70)
@@ -808,7 +808,7 @@ def main():
                 results[tid][cfg_name]["lddt_vs_baseline"] = None
                 results[tid][cfg_name]["gdt_ts_vs_baseline"] = None
 
-    # ── 5. Print & save summary ──────────────────────────────────────────────
+    # 5. Print & save summary
     print("\n" + "=" * 120)
     print("  CASP16 ABLATION RESULTS")
     print("=" * 120)
@@ -816,7 +816,7 @@ def main():
     for i, cfg in enumerate(CONFIGS, 1):
         print(f"    [{i}] {cfg['label']}")
 
-    # ── Table A: pLDDT + RMSD (per config, per target) ───────────────────────
+    # Table A: pLDDT + RMSD (per config, per target)
     print(f"\n  ── Table A: pLDDT & Cα RMSD ──")
     print(f"  {'Target':<18} {'Len':>5}", end="")
     for cfg in CONFIGS:
@@ -860,7 +860,7 @@ def main():
         print(f"  {pstr}  {rstr}", end="")
     print()
 
-    # ── Table B: TM-score, lDDT, GDT-TS (non-baseline configs vs baseline) ──
+    # Table B: TM-score, lDDT, GDT-TS (non-baseline configs vs baseline)
     print(f"\n  ── Table B: Fold-level Metrics vs Baseline ──")
     non_baseline = [cfg for cfg in CONFIGS if cfg["name"] != "baseline"]
     print(f"  {'Target':<18} {'Len':>5}", end="")

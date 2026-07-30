@@ -26,7 +26,7 @@ from typing import Optional
 import torch
 
 
-# ── Global policy singleton ──────────────────────────────────────────────────
+# Global policy singleton
 _policy: Optional[PrecisionPolicy] = None
 
 
@@ -44,7 +44,7 @@ def set_precision_policy(policy: PrecisionPolicy) -> None:
     _policy = policy
 
 
-# ── Safe FP8 type lookup ─────────────────────────────────────────────────────
+# Safe FP8 type lookup
 def _fp8_dtype() -> Optional[torch.dtype]:
     """Return the preferred FP8 type for GEMM inputs, or None if unsupported."""
     for candidate in (getattr(torch, "float8_e4m3fn", None),
@@ -60,7 +60,6 @@ _FP8_DTYPE = _fp8_dtype()
 _FP8_AVAILABLE = _FP8_DTYPE is not None
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 @dataclass
 class PrecisionPolicy:
     """Exclusion-first precision policy for Pairformer inference.
@@ -81,11 +80,11 @@ class PrecisionPolicy:
     tmu_dtype: Optional[torch.dtype] = None       # None → use default_dtype
     attention_dtype: Optional[torch.dtype] = None  # None → use default_dtype
 
-    # ── FP8 calibration cache ────────────────────────────────────────────────
+    # FP8 calibration cache
     # Maps id(weight) → float (scale = 1/amax).  Populated by calibrate_weights().
     _fp8_scales: dict = field(default_factory=dict)
 
-    # ── guards ───────────────────────────────────────────────────────────────
+    # guards
 
     @property
     def fp8_available(self) -> bool:
@@ -103,7 +102,7 @@ class PrecisionPolicy:
     def effective_attention_dtype(self) -> torch.dtype:
         return self.attention_dtype or self.default_dtype
 
-    # ── context managers ─────────────────────────────────────────────────────
+    # context managers
 
     def calibrate_weight(self, weight: torch.Tensor) -> float:
         """Compute and cache the FP8 scale factor for a weight tensor.
@@ -149,7 +148,7 @@ class PrecisionPolicy:
         # Future: insert FP8 scaling / amax calibration here.
         yield
 
-    # ── validation ───────────────────────────────────────────────────────────
+    # validation
 
     def validate(self) -> list[str]:
         """Return a list of warnings if the policy looks unsafe."""
@@ -172,7 +171,7 @@ class PrecisionPolicy:
         return warnings
 
 
-# ── low-level FP8 linear helper ──────────────────────────────────────────────
+# low-level FP8 linear helper
 
 def _linear_fp8(
     x: torch.Tensor,
@@ -198,7 +197,7 @@ def _linear_fp8(
 
     orig_dtype = x.dtype
 
-    # ── Static weight scaling ────────────────────────────────────────────
+    # Static weight scaling
     # Without pre-scaling, values > fp8_max overflow to ∞ → NaN propagation.
     # We pre-scale both activation and weight before casting to FP8.
     fp8_max = torch.finfo(fp8_dt).max
