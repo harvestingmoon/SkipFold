@@ -120,7 +120,7 @@ All experiments on a single NVIDIA H100 80 GB GPU using AlphaFold 3 weights (`of
 
 ### CASP16 Multi-Seed Evaluation (48 targets, 3 seeds)
 
-Schedule `(0, 40, 40, 40)` — uniform across all targets, no per-protein tuning.
+Schedule `(0, 40, 40, 40)`
 
 | Category | # | Speedup | Mean TM | 95% CI | σ | Sub-noise |
 |----------|---|---------|---------|--------|---|-----------|
@@ -131,7 +131,7 @@ Schedule `(0, 40, 40, 40)` — uniform across all targets, no per-protein tuning
 | Long (N > 800) | 9 | 54.8% | 0.954 | ±0.017 | 0.022 | 3/9 |
 | **Overall** | **48** | **56.2%** | **0.877** | **±0.026** | **0.086** | **8/48** |
 
-- **Block reduction:** 56% (212 → 92 blocks), ~35% wall-clock over compiled baseline
+- **Block reduction:** 56% (212 to 92 blocks), ~35% wall-clock over compiled baseline
 - Short proteins show largest fidelity loss (mean TM 0.799); medium/long retain high fidelity (0.924 / 0.954)
 - Only 8/48 targets have sub-noise CIs — single-seed measurements are unreliable for most proteins
 
@@ -145,7 +145,7 @@ Schedule `(0, 40, 40, 40)` — uniform across all targets, no per-protein tuning
 | M14 | Med-FM-e | 724 | **0.9482** | 0.9430 | −0.005 |
 | M01 | Lg-TBM | 1210 | **0.9684** | 0.9683 | −0.000 |
 
-k=40 is strictly better on 3/5 targets and within noise on the remaining 2 — a well-supported operating floor.
+k=40 is strictly better on 3/5 targets and within noise on the remaining 2
 
 ### Multi-Target Pareto Operating Points (7-target pilot, 2-iter)
 
@@ -170,7 +170,7 @@ k=40 is strictly better on 3/5 targets and within noise on the remaining 2 — a
 | M01 | 1210 | Baseline | 89.1 | 70.6 | 18.6 |
 | | | SkipFold | 78.0 | 25.8 | 52.2 |
 
-PF fraction grows with N (17% → 73% → dominant), confirming SkipFold's benefit is most pronounced at proteome scale.
+PF fraction grows with N (17% to 73%), confirming SkipFold's benefit is most pronounced at proteome scale.
 
 ### Deployment Guidance
 
