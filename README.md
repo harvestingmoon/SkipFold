@@ -2,7 +2,7 @@
 
 Official implementation of SkipFold — a retraining-free test-time dynamic-depth method for recycling-based biomolecular inference. SkipFold applies **Warm-Start Recycling**: later recycling iterations skip early PairFormer blocks and execute only a suffix of the stack, exploiting the fact that the recycled pair representation is already partially refined.
 
-Paper accepted at [venue TBD].
+📄 **Paper:** [`skipfold.pdf`](skipfold.pdf) — accepted at **AANN 2026** (6th International Conference on Advanced Algorithms and Neural Networks), August 7–9, 2026, Qingdao, China. IEEE published (ISBN: 979-8-3195-1977-1).
 
 ## Repository Structure
 
@@ -106,18 +106,77 @@ python3 tests/run_pareto_eval.py
 
 ## Key Results
 
-| Category | Targets | Mean TM | Sub-noise |
-|----------|---------|---------|-----------|
-| FM | 24 | 0.860 | 3/24 |
-| TBM | 24 | 0.894 | 5/24 |
-| Short (N<300) | 20 | 0.799 | 0/20 |
-| Medium | 19 | 0.924 | 5/19 |
-| Long (N>800) | 9 | 0.954 | 3/9 |
-| **Overall** | **48** | **0.877** | **8/48** |
+All experiments on a single NVIDIA H100 80 GB GPU using AlphaFold 3 weights (`of3-p2-155k.pt`) without fine-tuning. TM-scores measure fidelity to the full 4-iteration model output, not native-structure accuracy.
 
-- **Block reduction:** 56% (212 → 92 blocks)
-- **Wall-clock speedup:** ~35% over compiled baseline
-- **4-iteration floor validation:** $k=40$ (8 blocks) is the Pareto-optimal floor across 5 targets
+### Hardware-Exact Baseline (T0271s6, N=587)
+
+| Config | Time (ms) | Blocks | TM | Type |
+|--------|-----------|--------|----|------|
+| Vanilla PyTorch | 8,324 | 212 | — | reference |
+| + FA4 + CUEQ | 3,216 | 212 | 1.000 | hw-exact |
+| + torch.compile | ~2,200 | 212 | 1.000 | hw-exact |
+| **+ WarmStart (SkipFold)** | **1,440** | **92** | **0.944** | **algorithmic** |
+| + WarmStart + compile | 1,452 | 92 | 0.944 | redundant |
+
+### CASP16 Multi-Seed Evaluation (48 targets, 3 seeds)
+
+Schedule `(0, 40, 40, 40)` — uniform across all targets, no per-protein tuning.
+
+| Category | # | Speedup | Mean TM | 95% CI | σ | Sub-noise |
+|----------|---|---------|---------|--------|---|-----------|
+| FM | 24 | 56.5% | 0.860 | ±0.040 | 0.094 | 3/24 |
+| TBM | 24 | 55.9% | 0.894 | ±0.033 | 0.076 | 5/24 |
+| Short (N < 300) | 20 | 57.4% | 0.799 | ±0.034 | 0.071 | 0/20 |
+| Medium (300–800) | 19 | 55.3% | 0.924 | ±0.020 | 0.043 | 5/19 |
+| Long (N > 800) | 9 | 54.8% | 0.954 | ±0.017 | 0.022 | 3/9 |
+| **Overall** | **48** | **56.2%** | **0.877** | **±0.026** | **0.086** | **8/48** |
+
+- **Block reduction:** 56% (212 → 92 blocks), ~35% wall-clock over compiled baseline
+- Short proteins show largest fidelity loss (mean TM 0.799); medium/long retain high fidelity (0.924 / 0.954)
+- Only 8/48 targets have sub-noise CIs — single-seed measurements are unreliable for most proteins
+
+### 4-Iteration Floor: k=40 vs k=36 (5 targets)
+
+| Target | Type | N | TM₃₆ | TM₄₀ | Δ | Winner |
+|--------|------|---|-------|------|---|--------|
+| T0271s6 | Med-FM | 587 | 0.9319 | **0.9440** | +0.012 | ✓ |
+| S17 | Sh-TBM-e | 261 | 0.8885 | **0.9186** | +0.030 | ✓ |
+| S02 | Sh-TBM-h | 147 | 0.7941 | **0.8316** | +0.038 | ✓ |
+| M14 | Med-FM-e | 724 | **0.9482** | 0.9430 | −0.005 | — |
+| M01 | Lg-TBM | 1210 | **0.9684** | 0.9683 | −0.000 | — |
+
+k=40 is strictly better on 3/5 targets and within noise on the remaining 2 — a well-supported operating floor.
+
+### Multi-Target Pareto Operating Points (7-target pilot, 2-iter)
+
+| Target | Best TM | Best k | Blocks | ΔTM | Savings | Within 95%? |
+|--------|---------|--------|--------|-----|---------|-------------|
+| S16 (Sh-FM-h) | 0.718 | 34 | 74 | −0.283 | 31.5% | — |
+| S17 (Sh-TBM-e) | 0.917 | 4 | 104 | −0.083 | 3.7% | — |
+| M14 (Md-FM-e) | 0.954 | 34 | 74 | −0.046 | 31.5% | ✓ |
+| T0271s6 (Md-FM) | 0.957 | 20 | 88 | +0.021 | 18.5% | ✓ |
+| S02 (Sh-TBM-h) | 0.844 | 34 | 74 | −0.156 | 31.5% | — |
+| M01 (Lg-TBM) | 0.975 | 4 | 104 | −0.025 | 3.7% | ✓ |
+| M05 (Lg-FM-e) | 0.987 | 20 | 88 | −0.013 | 18.5% | ✓ |
+
+### Per-Component Latency (seconds)
+
+| Target | N | Config | Total | PF Time | Non-PF |
+|--------|---|--------|-------|---------|--------|
+| S16 | 147 | Baseline | 10.6 | 1.8 | 8.9 |
+| | | SkipFold | 12.5 | 0.5 | 12.0 |
+| M14 | 724 | Baseline | 54.5 | 39.8 | 14.7 |
+| | | SkipFold | 47.9 | 12.4 | 35.5 |
+| M01 | 1210 | Baseline | 89.1 | 70.6 | 18.6 |
+| | | SkipFold | 78.0 | 25.8 | 52.2 |
+
+PF fraction grows with N (17% → 73% → dominant), confirming SkipFold's benefit is most pronounced at proteome scale.
+
+### Deployment Guidance
+
+- **Medium/long proteins (N ≥ 300):** Use `(0, 40, 40, 40)` — high fidelity at 56% block reduction.
+- **Short proteins (N < 300):** Use conservative schedules (e.g., `(0, 8, 8, 8)`) or omit skipping until per-target validation.
+- **When in doubt:** Run one 2-iteration forward sweep on a representative target to find the stable tail regime.
 
 ## Environment Variables
 
@@ -135,10 +194,13 @@ python3 tests/run_pareto_eval.py
 ## Citation
 
 ```bibtex
-@article{lee2026skipfold,
+@inproceedings{lee2026skipfold,
   title={SkipFold: Test-Time Dynamic Depth for Scalable Biomolecular Inference},
   author={Lee, Wen Yeong and Tan, Darren and McLoughlin, Ian and Ng, Aik Beng and Wang, Zhengkui and See, Simon},
-  year={2026}
+  booktitle={6th International Conference on Advanced Algorithms and Neural Networks (AANN 2026)},
+  year={2026},
+  address={Qingdao, China},
+  note={IEEE, ISBN: 979-8-3195-1977-1}
 }
 ```
 
